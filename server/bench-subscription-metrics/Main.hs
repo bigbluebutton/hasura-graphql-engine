@@ -8,13 +8,15 @@
 --   operation names, at the default operation name limit and at a limit of 10,000 (needs
 --   nothing else);
 -- * @poll@: one streaming poll of a poller with many cohorts and subscribers, against the
---   database at @HASURA_GRAPHQL_DATABASE_URL@, the cost a poll pays for its metrics included.
+--   database at @HASURA_GRAPHQL_DATABASE_URL@, the cost a poll pays for its metrics included;
+--   its table is created only when the poll group runs and is dropped when the group finishes.
 --
 -- Run with @cabal bench subscription-metrics@ (criterion options after @--benchmark-options@).
 module Main (main) where
 
 import Control.Concurrent.STM qualified as STM
 import Control.DeepSeq (NFData (..))
+import Control.Exception (onException)
 import Control.Immortal qualified as Immortal
 import Criterion.Main
 import Data.Aeson qualified as J
@@ -69,11 +71,11 @@ main = do
   -- As the server does at startup ("Hasura.App"): the heap checks of 'assertNFHere' are for
   -- tests and would weigh on the poll.
   disableAssertNF
-  srcConfig <- lookupEnv "HASURA_GRAPHQL_DATABASE_URL" >>= traverse sourceConfigFor
+  databaseUrl <- lookupEnv "HASURA_GRAPHQL_DATABASE_URL"
   defaultMain
     $ exportBenchmarks
     <> pollMetricsBenchmarks
-    <> maybe [] pollBenchmarks srcConfig
+    <> maybe [] pollBenchmarks databaseUrl
 
 -- * Export
 
@@ -157,13 +159,14 @@ pollMetricsBenchmarks =
 -- | One poll of a streaming poller with 1000 cohorts of 5 subscribers each, of 10 operation
 -- names: with results that change at every poll (pushed to every subscriber) and with empty
 -- results (pushed to no one).
-pollBenchmarks :: PGSourceConfig -> [Benchmark]
-pollBenchmarks srcConfig =
-  [ bgroup
-      "poll"
-      [ env (Opaque <$> newPoller srcConfig 1000 5 10 changing) \(Opaque poll) -> bench "1000 cohorts, 5000 subscribers, changing results" $ whnfIO poll,
-        env (Opaque <$> newPoller srcConfig 1000 5 10 pastTheRows) \(Opaque poll) -> bench "1000 cohorts, 5000 subscribers, empty results" $ whnfIO poll
-      ]
+pollBenchmarks :: String -> [Benchmark]
+pollBenchmarks databaseUrl =
+  [ envWithCleanup (Opaque <$> createSource databaseUrl) (\(Opaque s) -> dropSource s) \(Opaque srcConfig) ->
+      bgroup
+        "poll"
+        [ env (Opaque <$> newPoller srcConfig 1000 5 10 changing) \(Opaque poll) -> bench "1000 cohorts, 5000 subscribers, changing results" $ whnfIO poll,
+          env (Opaque <$> newPoller srcConfig 1000 5 10 pastTheRows) \(Opaque poll) -> bench "1000 cohorts, 5000 subscribers, empty results" $ whnfIO poll
+        ]
   ]
   where
     -- Cohorts 2000 rows apart, so that their cursors, one row a poll, do not meet.
@@ -249,18 +252,33 @@ newtype Opaque a = Opaque a
 instance NFData (Opaque a) where
   rnf (Opaque _) = ()
 
--- | The source, with the table the poll reads.
-sourceConfigFor :: String -> IO (PGSourceConfig)
-sourceConfigFor url = do
+-- | Create the source and the table the poll reads.
+createSource :: String -> IO PGSourceConfig
+createSource url = do
   let connInfo = PG.ConnInfo 1 $ PG.CDDatabaseURI $ txtToBs (T.pack url)
   pool <- PG.initPGPool connInfo J.Null PG.defaultConnParams print
   connInfoWithFinalizer <- mkConnInfoWithFinalizer connInfo (pure ())
   let srcConfig = PGSourceConfig (mkPGExecCtx PG.ReadCommitted pool NeverResizePool) connInfoWithFinalizer Nothing (pure ()) defaultPostgresExtensionsSchema mempty ConnTemplate_NotApplicable
-      run sql = runPgSourceWriteTx srcConfig InternalRawQuery (PG.unitQE defaultTxErrorHandler (PG.fromText sql) () False) >>= (`onLeft` (error . T.unpack . showQErr))
-  run "DROP TABLE IF EXISTS \"public\".\"bench_numbers\""
-  run "CREATE TABLE \"public\".\"bench_numbers\" (id int primary key)"
-  run ("INSERT INTO \"public\".\"bench_numbers\" SELECT generate_series(1, " <> tshow rowCount <> ")")
+  ( do
+      runSql srcConfig "DROP TABLE IF EXISTS \"public\".\"bench_numbers\""
+      runSql srcConfig "CREATE TABLE \"public\".\"bench_numbers\" (id int primary key)"
+      runSql srcConfig ("INSERT INTO \"public\".\"bench_numbers\" SELECT generate_series(1, " <> tshow rowCount <> ")")
+    )
+    `onException` dropSource srcConfig
+  putStrLn $ "bench_numbers: created, " <> show rowCount <> " rows"
   pure srcConfig
+
+-- | Drop the table the poll reads and close the source's connections.
+dropSource :: PGSourceConfig -> IO ()
+dropSource srcConfig = do
+  runSql srcConfig "DROP TABLE IF EXISTS \"public\".\"bench_numbers\""
+  _pecDestroyConnections (_pscExecCtx srcConfig)
+  putStrLn "bench_numbers: dropped"
+
+runSql :: PGSourceConfig -> T.Text -> IO ()
+runSql srcConfig sql =
+  runPgSourceWriteTx srcConfig InternalRawQuery (PG.unitQE defaultTxErrorHandler (PG.fromText sql) () False)
+    >>= (`onLeft` (error . T.unpack . showQErr))
 
 -- | The query generated for
 -- @subscription { bench_numbers_stream(cursor: {initial_value: {id: 1}}, batch_size: 1) { id } }@.

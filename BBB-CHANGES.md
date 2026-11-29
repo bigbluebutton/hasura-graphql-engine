@@ -387,6 +387,10 @@ always on.
   benchmark only uses functions whose signatures predate the per-operation metrics, so the same
   file builds on an earlier commit to compare.
 
+The poll group creates its table only when one of its benchmarks is selected, once for both
+scenarios, and drops it at the end of the group; `--help`, `--list` and a run of the other
+groups do not touch the database.
+
 The benchmark turns the heap checks of `assertNFHere` off, as the server does at startup.
 
 Export, measured on the 16-core test VM with a release build (the optimization of
