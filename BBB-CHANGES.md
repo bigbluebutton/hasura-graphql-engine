@@ -413,6 +413,10 @@ Every touched Haskell file passes `ormolu --mode check` with the ormolu version 
 `server/src-lib/Hasura/GraphQL/Transport/WebSocket/Server.hs`: their upstream formatting was
 abandoned so the complete touched-file set follows one formatting rule.
 
+In `WebSocket.hs`, four comments that upstream writes as Haddock, on definitions local to
+`onStart` where Haddock does not apply, are plain comments here: ormolu escapes the Haddock
+marker in that position, and the marker documented nothing.
+
 ## Modified upstream files
 
 Every file below carries a modification notice at the top, as required by Apache License

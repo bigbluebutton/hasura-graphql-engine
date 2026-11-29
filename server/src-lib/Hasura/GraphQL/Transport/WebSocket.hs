@@ -951,19 +951,19 @@ onStart enabledLogTypes agentLicenseKey serverEnv wsConn shouldCaptureVariables 
             ERTGraphqlCompliant -> fmtErrorMessage [errFn HideInternalErrors qErr]
       sendControlMsg wsConn (SMErr $ ErrorMsg opId err)
 
-    -- \| Sends subscription-result data -- the only messages subject to the
+    -- Sends subscription-result data -- the only messages subject to the
     -- connection's send-queue capacity. If the queue is at capacity, this
     -- doesn't enqueue the data at all; instead it cancels the operation via
     -- 'cancelOperationOnOvercapacity'.
     sendMsgWithMetadata ::
       (MonadIO n) =>
-      -- \| Whether this operation is a live query or streaming subscription
+      -- Whether this operation is a live query or streaming subscription
       -- (as opposed to a one-shot query/mutation). Determines whether
       -- 'cancelOperationOnOvercapacity' needs to tear down a poller and
       -- guard against a dangling/straggler poll re-notifying an
       -- already-cancelled operation -- see its haddock.
       Bool ->
-      -- \| For a streaming subscription's data push: the cursor value in
+      -- For a streaming subscription's data push: the cursor value in
       -- effect just before the poll that produced it -- see
       -- 'WS._wseiStreamingResumeCursor'. 'Nothing' for everything else.
       Maybe ES.CursorVariableValues ->
@@ -996,7 +996,7 @@ onStart enabledLogTypes agentLicenseKey serverEnv wsConn shouldCaptureVariables 
                 WS._wseiStreamingResumeCursor = J.toJSON <$> resumeCursor
               }
 
-    -- \| Called when 'sendMsgWithMetadata' fails to enqueue this operation's
+    -- Called when 'sendMsgWithMetadata' fails to enqueue this operation's
     -- data because the connection's send queue is at capacity. Tears the
     -- operation down if it's a live query or streaming subscription (a
     -- one-shot query/mutation has no poller to tear down -- it's simply
