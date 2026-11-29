@@ -383,9 +383,7 @@ always on.
   result bytes, then the poll's record;
 - `poll`: one streaming poll of a poller with 1,000 cohorts of 5 subscribers each, of 10
   operation names, against the database at `HASURA_GRAPHQL_DATABASE_URL` (a table of 2,000,000
-  rows it creates), with results that change at every poll and with empty results. The poll
-  benchmark only uses functions whose signatures predate the per-operation metrics, so the same
-  file builds on an earlier commit to compare.
+  rows it creates), with results that change at every poll and with empty results.
 
 The poll group creates its table only when one of its benchmarks is selected, once for both
 scenarios, and drops it at the end of the group; `--help`, `--list` and a run of the other
