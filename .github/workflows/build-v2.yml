@@ -1,12 +1,13 @@
 name: Build v2 (BBB)
 
-# Builds the community edition graphql-engine binary from source for the two
-# Ubuntu LTS lines BigBlueButton targets, and publishes a GitHub release with
-# both binaries when a v*-bbb.* tag is pushed.
+# Builds the community edition graphql-engine binary from source for the jammy
+# and noble Ubuntu LTS lines on amd64 and arm64. A v*-bbb.* tag publishes one
+# binary per distro and architecture.
 #
-# The jammy build runs inside an ubuntu:22.04 container on an ubuntu-24.04
-# runner: the ubuntu-22.04 runner label is being retired by GitHub (removal
-# scheduled for 2027-04-17, actions/runner-images#14254).
+# amd64 jobs run on ubuntu-24.04 and arm64 jobs run on ubuntu-24.04-arm, each
+# inside its pinned Ubuntu distro container. The ubuntu-22.04 runner label is
+# being retired by GitHub (removal scheduled for 2027-04-17,
+# actions/runner-images#14254).
 
 on:
   push:
@@ -34,12 +35,30 @@ jobs:
       matrix:
         include:
           - distro: jammy
+            arch: amd64
+            runner: ubuntu-24.04
+            build_info: build-info-jammy.txt
+            # ubuntu:22.04
+            image: ubuntu@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
+          - distro: jammy
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            build_info: build-info-jammy-arm64.txt
             # ubuntu:22.04
             image: ubuntu@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
           - distro: noble
+            arch: amd64
+            runner: ubuntu-24.04
+            build_info: build-info-noble.txt
             # ubuntu:24.04
             image: ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
-    runs-on: ubuntu-24.04
+          - distro: noble
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            build_info: build-info-noble-arm64.txt
+            # ubuntu:24.04
+            image: ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     container:
       image: ${{ matrix.image }}
@@ -58,9 +77,9 @@ jobs:
             ~/.ghcup
             ~/.cache/cabal
             ~/.local/state/cabal
-          key: hge-${{ matrix.distro }}-ghc${{ env.GHC_VERSION }}-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
+          key: hge-${{ matrix.distro }}-${{ matrix.arch }}-ghc${{ env.GHC_VERSION }}-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
           restore-keys: |
-            hge-${{ matrix.distro }}-ghc${{ env.GHC_VERSION }}-
+            hge-${{ matrix.distro }}-${{ matrix.arch }}-ghc${{ env.GHC_VERSION }}-
 
       - name: Install toolchain (apt + ghcup)
         run: ./scripts/build-v2.sh deps --ghc "$GHC_VERSION"
@@ -84,9 +103,9 @@ jobs:
       - name: Collect binary and build info
         run: |
           BIN=$(find dist-newstyle/build -type f -name graphql-engine -path '*/x/graphql-engine/*' | head -n1)
-          OUT=hasura-graphql-engine-${{ matrix.distro }}-amd64
+          OUT=hasura-graphql-engine-${{ matrix.distro }}-${{ matrix.arch }}
           cp "$BIN" "$OUT"
-          INFO=build-info-${{ matrix.distro }}.txt
+          INFO=${{ matrix.build_info }}
           {
             echo "distro: ${{ matrix.distro }}"
             echo "commit: $GITHUB_SHA"
@@ -104,10 +123,10 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hasura-graphql-engine-${{ matrix.distro }}-amd64
+          name: hasura-graphql-engine-${{ matrix.distro }}-${{ matrix.arch }}
           path: |
-            hasura-graphql-engine-${{ matrix.distro }}-amd64
-            build-info-${{ matrix.distro }}.txt
+            hasura-graphql-engine-${{ matrix.distro }}-${{ matrix.arch }}
+            ${{ matrix.build_info }}
           retention-days: 14
 
   release:
@@ -130,6 +149,7 @@ jobs:
         run: |
           cd dist
           sha256sum hasura-graphql-engine-*-amd64 > SHA256SUMS
+          sha256sum hasura-graphql-engine-*-arm64 >> SHA256SUMS
           cat SHA256SUMS
 
       - name: Create release
@@ -139,5 +159,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$GITHUB_REF_NAME" \
-            --notes "Hasura GraphQL Engine CE ${GITHUB_REF_NAME%-bbb.*} built from source with BBB patches. One binary per distro: jammy (glibc 2.35, Ubuntu 22.04) and noble (glibc 2.39, Ubuntu 24.04). Verify downloads with SHA256SUMS." \
-            dist/hasura-graphql-engine-*-amd64 dist/SHA256SUMS dist/build-info-*.txt
+            --notes "Hasura GraphQL Engine CE ${GITHUB_REF_NAME%-bbb.*} built from source with BBB patches. Binaries for amd64 and arm64 are provided per distro: jammy (glibc 2.35, Ubuntu 22.04) and noble (glibc 2.39, Ubuntu 24.04). Verify downloads with SHA256SUMS." \
+            dist/hasura-graphql-engine-*-amd64 dist/hasura-graphql-engine-*-arm64 dist/SHA256SUMS dist/build-info-*.txt

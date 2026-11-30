@@ -55,7 +55,20 @@ CABAL_JOBS="${CABAL_JOBS:-2}"
 # Pinned ghcup binary, verified against the SHA256SUMS published next to it at
 # https://downloads.haskell.org/~ghcup/<version>/
 GHCUP_VERSION="0.1.50.2"
-GHCUP_SHA256="ff6288df9758211372d8242fe830d8e6be6a8365d9406f1c9bde144b7e744143"
+case "$(uname -m)" in
+  x86_64)
+    GHCUP_ARCH="x86_64"
+    GHCUP_SHA256="ff6288df9758211372d8242fe830d8e6be6a8365d9406f1c9bde144b7e744143"
+    ;;
+  aarch64|arm64)
+    GHCUP_ARCH="aarch64"
+    GHCUP_SHA256="a8f86745eb2381ca19f4ebd17652957c2e404dad8f7bb2bdfd62feab9fcf8ddd"
+    ;;
+  *)
+    echo "Unsupported architecture for ghcup: $(uname -m)" >&2
+    exit 1
+    ;;
+esac
 
 MODE="all"
 DEV_VERSION=0
@@ -173,7 +186,7 @@ install_deps() {
     mkdir -p "$HOME/.ghcup/bin"
     curl --proto '=https' --tlsv1.2 -fsSL \
       -o "$HOME/.ghcup/bin/ghcup" \
-      "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/x86_64-linux-ghcup-${GHCUP_VERSION}"
+      "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/${GHCUP_ARCH}-linux-ghcup-${GHCUP_VERSION}"
     echo "${GHCUP_SHA256}  $HOME/.ghcup/bin/ghcup" | sha256sum -c -
     chmod +x "$HOME/.ghcup/bin/ghcup"
   fi

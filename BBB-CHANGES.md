@@ -38,8 +38,9 @@ The fork and every modification listed here are distributed under the same
 - `scripts/deploy-dev-host.sh`: development helper that deploys a locally built binary to a
   BigBlueButton development host over SSH.
 - `.github/workflows/build-v2.yml`: GitHub Actions workflow that builds the binary for
-  Ubuntu 22.04 (jammy) and Ubuntu 24.04 (noble) and, on `v*-bbb.*` tags, publishes a
-  GitHub release with one binary per distro plus `SHA256SUMS` and per-distro build info.
+  Ubuntu 22.04 (jammy) and Ubuntu 24.04 (noble) on amd64 and arm64 and, on
+  `v*-bbb.*` tags, publishes a GitHub release with one binary per distro and
+  architecture plus `SHA256SUMS` and non-colliding build info.
 - `BBB-CHANGES.md` (this file) and a fork notice at the top of `README.md`.
 
 ## Prometheus metrics endpoint (phase 1)
