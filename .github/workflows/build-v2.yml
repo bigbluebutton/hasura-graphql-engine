@@ -29,6 +29,136 @@ env:
   CABAL_VERSION: 3.16.1.0
 
 jobs:
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            pkg_arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            pkg_arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    container:
+      # ubuntu:22.04, matching the existing jammy engine builds.
+      image: ubuntu@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install native build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential g++-12 python3 make file ca-certificates
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 120
+          update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-12 120
+
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cli-ext/package-lock.json
+
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        with:
+          go-version: 1.26.10
+          cache-dependency-path: cli/go.sum
+
+      - name: Restore pkg source builds
+        id: pkg-node-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pkg-cache
+          key: cli-ext-${{ matrix.arch }}-node24.22.1-${{ hashFiles('cli-ext/package-lock.json') }}
+
+      - name: Build patched Node runtime from source
+        working-directory: cli-ext
+        run: |
+          export PKG_CACHE_PATH="$HOME/.pkg-cache"
+          npm ci --legacy-peer-deps
+          node - <<'NODE' 2>&1 | tee pkg-node-build.log
+          const { need } = require('@yao-pkg/pkg-fetch');
+          need({
+            nodeRange: 'node24.22.1',
+            platform: 'linux',
+            arch: '${{ matrix.pkg_arch }}',
+            forceBuild: true,
+          }).then((path) => console.log(`Node runtime ready: ${path}`));
+          NODE
+          grep -E "Building base binary from source|Reusing base binaries built locally" pkg-node-build.log
+
+      - name: Save patched Node runtime
+        if: steps.pkg-node-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pkg-cache
+          key: cli-ext-${{ matrix.arch }}-node24.22.1-${{ hashFiles('cli-ext/package-lock.json') }}
+
+      - name: Package cli-ext
+        working-directory: cli-ext
+        run: |
+          export PKG_CACHE_PATH="$HOME/.pkg-cache"
+          npm run transpile
+          unset PKG_NODE_PATH
+          npx pkg ./build/command.js \
+            --target node24.22.1-linux-${{ matrix.pkg_arch }} \
+            --build \
+            --no-bytecode \
+            --public \
+            --public-packages '*' \
+            --output cli-ext 2>&1 | tee pkg-build.log
+          grep -F "Reusing base binaries built locally" pkg-build.log
+          ! grep -F "Fetching base Node.js binaries" pkg-build.log
+
+      - name: Smoke test cli-ext
+        working-directory: cli-ext
+        run: |
+          node -e 'process.stdout.write(JSON.stringify(require("./tests/sdl/payload").fromPayload))' > /tmp/sdl-input.json
+          ./cli-ext sdl from --input-file /tmp/sdl-input.json --output-file /tmp/sdl-output.json
+          node -e 'const r=require("/tmp/sdl-output.json"); if (!Array.isArray(r.actions) || r.actions.length === 0) process.exit(1)'
+
+      - name: Build CLI with embedded cli-ext
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            HASURA_VERSION="${GITHUB_REF_NAME/-bbb./-bbb}"
+          else
+            HASURA_VERSION="dev-${GITHUB_SHA::8}"
+          fi
+          install -D cli-ext/cli-ext cli/internal/cliext/static-bin/linux/${{ matrix.arch }}/cli-ext
+          cd cli
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-X github.com/hasura/graphql-engine/cli/v2/version.BuildVersion=$HASURA_VERSION -X github.com/hasura/graphql-engine/cli/v2/plugins.IndexBranchRef=master -s -w" \
+            -o ../hasura-cli-linux-${{ matrix.arch }} ./cmd/hasura
+          test "$(stat -c %s ../hasura-cli-linux-${{ matrix.arch }})" -gt 50000000
+          ../hasura-cli-linux-${{ matrix.arch }} version --skip-update-check
+
+      - name: Collect CLI build info
+        run: |
+          OUT=hasura-cli-linux-${{ matrix.arch }}
+          INFO=build-info-cli-linux-${{ matrix.arch }}.txt
+          {
+            echo "commit: $GITHUB_SHA"
+            echo "ref: $GITHUB_REF"
+            go version
+            node --version
+            sha256sum cli-ext/cli-ext
+            sha256sum "$OUT"
+            file cli-ext/cli-ext "$OUT"
+          } | tee "$INFO"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hasura-cli-linux-${{ matrix.arch }}
+          path: |
+            hasura-cli-linux-${{ matrix.arch }}
+            build-info-cli-linux-${{ matrix.arch }}.txt
+          retention-days: 14
+
   build:
     strategy:
       fail-fast: false
@@ -131,7 +261,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, cli]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Configure required reviewers on this environment in the repository
@@ -150,6 +280,7 @@ jobs:
           cd dist
           sha256sum hasura-graphql-engine-*-amd64 > SHA256SUMS
           sha256sum hasura-graphql-engine-*-arm64 >> SHA256SUMS
+          sha256sum hasura-cli-linux-* >> SHA256SUMS
           cat SHA256SUMS
 
       - name: Create release
@@ -159,5 +290,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$GITHUB_REF_NAME" \
-            --notes "Hasura GraphQL Engine CE ${GITHUB_REF_NAME%-bbb.*} built from source with BBB patches. Binaries for amd64 and arm64 are provided per distro: jammy (glibc 2.35, Ubuntu 22.04) and noble (glibc 2.39, Ubuntu 24.04). Verify downloads with SHA256SUMS." \
-            dist/hasura-graphql-engine-*-amd64 dist/hasura-graphql-engine-*-arm64 dist/SHA256SUMS dist/build-info-*.txt
+            --notes "Hasura GraphQL Engine CE ${GITHUB_REF_NAME%-bbb.*} built from source with BBB patches. Binaries for amd64 and arm64 are provided per distro: jammy (glibc 2.35, Ubuntu 22.04) and noble (glibc 2.39, Ubuntu 24.04). The release also includes a CLI with cli-ext and its Node.js runtime built from source. Verify downloads with SHA256SUMS." \
+            dist/hasura-graphql-engine-*-amd64 dist/hasura-graphql-engine-*-arm64 dist/hasura-cli-linux-amd64 dist/hasura-cli-linux-arm64 dist/SHA256SUMS dist/build-info-*.txt

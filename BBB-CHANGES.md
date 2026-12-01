@@ -37,10 +37,12 @@ The fork and every modification listed here are distributed under the same
   gets the checkout message, and only `git diff` status 1 marks the version dirty.
 - `scripts/deploy-dev-host.sh`: development helper that deploys a locally built binary to a
   BigBlueButton development host over SSH.
-- `.github/workflows/build-v2.yml`: GitHub Actions workflow that builds the binary for
-  Ubuntu 22.04 (jammy) and Ubuntu 24.04 (noble) on amd64 and arm64 and, on
-  `v*-bbb.*` tags, publishes a GitHub release with one binary per distro and
-  architecture plus `SHA256SUMS` and non-colliding build info.
+- `.github/workflows/build-v2.yml`: GitHub Actions workflow that builds the engine for
+  Ubuntu 22.04 (jammy) and Ubuntu 24.04 (noble) on amd64 and arm64. It also builds the
+  CLI for Linux amd64 and arm64, including cli-ext and its Node.js runtime compiled
+  from source. On `v*-bbb.*` tags, the engine and CLI binaries are published in the
+  GitHub release and included in `SHA256SUMS`, with non-colliding build info.
+  The console JavaScript is fetched from the CDN only when `hasura console` is run.
 - `BBB-CHANGES.md` (this file) and a fork notice at the top of `README.md`.
 
 ## Prometheus metrics endpoint (phase 1)
