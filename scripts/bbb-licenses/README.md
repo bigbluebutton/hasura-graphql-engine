@@ -21,13 +21,15 @@ How it is made, in `.github/workflows/build-v2.yml`:
 
 `curated.json` holds what the inputs cannot decide, each entry with its reason: packages
 without a license file, the license chosen for a dual-licensed package, C libraries
-compiled into the engine, third-party code vendored in the repository's own packages
-(`test.py` scans their compiled sources for notices without an entry), pkg-fetch, which
+compiled into the engine, third-party code vendored in the repository's own packages and
+in the CLI's own Go module (`test.py` scans the compiled sources of both for notices
+without an entry), the pinned GHC source tarball, pkg-fetch, which
 patches the Node.js sources of the runtime, which sections of the Node.js `LICENSE` are compiled into the
 runtime, components of V8 the `LICENSE` does not list, the names printed for the system
 libraries the executables load (by soname; an unknown soname fails), and the counts of
 the last reviewed inventory. `generate.py` fails on any component it cannot place and on any
-curated entry that no longer matches; `test.py` fails when a claim stops holding.
+curated package, override or Node.js section that no longer matches; `test.py` fails when a
+claim stops holding, including the evidence lines of every vendored entry.
 
 After a bump (Hasura, GHC, Go, Node.js, npm or Haskell dependencies), a failing
 `licenses` job is the review: read what changed, update `curated.json` (and the counts

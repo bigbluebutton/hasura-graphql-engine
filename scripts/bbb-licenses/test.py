@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check hasura-licenses.txt against the inputs it was generated from.
 
-The CLI claims C1a to C7b are the 28 rows of the conference of the CLI license
+The CLI claims C1a to C7b are the 28 rows of the review of the CLI license
 notice done on release v2.50.7-bbb.5; E1 to E9 cover the engine (E7 also cli-ext's
 system libraries); M1 the source
 code offer that MPL-2.0 section 3.2(a) asks for. Every claim is checked on every
@@ -191,6 +191,10 @@ def check_node(ch, arch, d, node, inv, cur, node_src):
         "C5o": ["node-heapdump", "rimraf"], "C5p": ["SQLite", "SipHash", "HdrHistogram"],
     }
     add = {a["name"]: a for a in ncur["additional"]}
+    grouped = {n for names in groups.values() for n in names}
+    uncovered = sorted((set(ncur["included"]) | set(add)) - grouped)
+    if uncovered:
+        ch.claim(f"C5x/{arch}", "every curated Node.js component is checked by a claim", False, f"not checked: {uncovered}")
     for cid, names in groups.items():
         problems = []
         for n in names:
@@ -474,6 +478,69 @@ def check_vendored(ch, engine_dirs, inv, cur, repo):
              + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + ")")
 
 
+CLI_MARKER = re.compile(r"borrowed from|adapted from|copied from|taken from|courtesy:|Original license|Vendored from"
+                        r"|Portions from|copyright", re.IGNORECASE)
+CLI_DERIVED = re.compile(r"adapted from|copied from|taken from", re.IGNORECASE)
+CLI_SOURCE_REF = re.compile(r"github\.com|gitlab\.com|golang\.org|\bpackage\b|codebase")
+
+
+def cli_notice(lines, i):
+    """Whether line i of a Go file marks third-party code: 'borrowed from', 'courtesy:', a license
+    header phrase, or a copyright line not naming Hasura; 'adapted', 'copied' or 'taken from' only
+    when that line or the next names a code source (a repository address, a package, a codebase)."""
+    line = lines[i]
+    if not CLI_MARKER.search(line):
+        return False
+    if CLI_DERIVED.search(line) and not re.search(r"borrowed from|courtesy:|copyright", line, re.IGNORECASE):
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        return bool(CLI_SOURCE_REF.search(line) or CLI_SOURCE_REF.search(nxt))
+    if re.search(r"copyright", line, re.IGNORECASE) and "hasura" in line.lower() \
+            and not re.search(r"borrowed from|courtesy:|adapted from|copied from|taken from", line, re.IGNORECASE):
+        return False
+    return True
+
+
+def check_cli_vendored(ch, cli_dirs, inv, cur, repo):
+    """C9: the curated third-party code of the CLI's own sources is listed with holder, license and
+    evidence. C10: the compiled, non-test Go files of the CLI's own module carry no third-party
+    notice without a curated entry."""
+    vend = cur["cli"]["vendored"]
+    comps = {c["name"]: c for c in by_section(inv, "cli-vendored")}
+    problems = []
+    for v in vend:
+        for ev in v["evidence"]:
+            if ev["contains"] not in common.read_text(os.path.join(repo, ev["file"])):
+                problems.append(f"{v['name']}: '{ev['contains']}' not in {ev['file']}")
+        if "covered" in v:
+            continue
+        c = comps.get(v["name"])
+        if not c:
+            problems.append(f"{v['name']}: not in the file")
+        elif v["spdx"] not in common.classify(text_of(inv, c)) or v["holder"].split(" (")[0] not in text_of(inv, c):
+            problems.append(f"{v['name']}: text not {v['spdx']} with holder {v['holder']}")
+    ch.claim("C9", "third-party code in the CLI's own sources is listed with holder, license and evidence",
+             not problems, "; ".join(problems) or f"{len(comps)} listed, {len(vend) - len(comps)} covered by a listed module")
+    covered = {os.path.normpath(os.path.join(repo, f)) for v in vend for f in v["files"]}
+    for d in cli_dirs:
+        arch = common.read_json(os.path.join(d, "cli.json"))["arch"]
+        main = re.search(r"^\s*mod\s+(\S+)", common.read_text(os.path.join(d, "go-version-m.txt")), re.MULTILINE).group(1)
+        rows = [r for r in common.read_tsv(os.path.join(d, "go-list.tsv")) if r["module"] == main and r["file"] != "-"]
+        flagged, packages = [], set()
+        for r in rows:
+            rel = r["package"][len(main):].lstrip("/")
+            packages.add(rel)
+            path = os.path.normpath(os.path.join(repo, "cli", rel, r["file"]))
+            lines = common.read_text(path).splitlines()
+            for i in range(len(lines)):
+                if cli_notice(lines, i):
+                    if path not in covered:
+                        flagged.append(f"{os.path.relpath(path, repo)}:{i + 1}: {lines[i].strip()[:70]}")
+                    break
+        ch.claim(f"C10/{arch}", "the compiled Go files of the CLI's own module carry no third-party notice without a "
+                 "curated entry", rows and not flagged,
+                 "; ".join(flagged) or f"{len(rows)} files of {len(packages)} packages scanned")
+
+
 def check_mpl(ch, inv, text):
     bad = []
     mpl = [c for c in inv["components"] if "MPL" in c["spdx"]]
@@ -509,6 +576,7 @@ def main():
     check_engine(ch, sorted(args.engine), inv, cur, args.repo)
     check_libraries(ch, sorted(args.engine), sorted(args.cli), cur, text)
     check_vendored(ch, sorted(args.engine), inv, cur, args.repo)
+    check_cli_vendored(ch, sorted(args.cli), inv, cur, args.repo)
     check_mpl(ch, inv, text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

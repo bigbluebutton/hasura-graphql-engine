@@ -55,6 +55,22 @@ def fail(msg):
     raise SystemExit(f"generate.py: {msg}")
 
 
+def render_text(spec, repo, spdx, holder):
+    """(label, text) of a curated text: a standard text with the holder (template), a text kept in
+    texts/ (vendored), or a quote of a source file of the repository from one line to another."""
+    if "template" in spec:
+        text = common.template(spec["template"], holder)
+        if "copyright_line" in spec:
+            text = re.sub(r"^Copyright .*$", spec["copyright_line"], text, count=1, flags=re.MULTILINE)
+        return (f"standard {spdx} text", text)
+    if "vendored" in spec:
+        return (f"texts/{spec['vendored']}", common.read_text(os.path.join(common.HERE, "texts", spec["vendored"])))
+    src = common.read_text(os.path.join(repo, spec["file"]))
+    start = src.index(spec["from"])
+    end = src.index(spec["to"], start) + len(spec["to"])
+    return (f"{spec['file']} (header)", src[start:end])
+
+
 # ---------------------------------------------------------------- engine
 
 def engine_inventory(dirs):
@@ -89,6 +105,9 @@ def add_engine(out, args, cur, used):
     rows, base = engine_inventory(args.engine)
     summary = common.read_text(os.path.join(base, "summary.txt"))
     ghc_version = re.search(r"compiler: ghc-(\S+)", summary).group(1)
+    gs = re.search(r"GHC source: GHC source (\S+) sha256 ([0-9a-f]{64})", summary)
+    if gs and (gs.group(1), gs.group(2)) != (cur["engine"]["ghc_source"]["url"], cur["engine"]["ghc_source"]["sha256"]):
+        fail(f"GHC source tarball {gs.group(1)} sha256 {gs.group(2)} is not the one pinned in curated.json")
     ecur = cur["engine"]
     repo_license = common.read_text(os.path.join(args.repo, cur["hasura"]["engine"]["file"]))
     for row in rows:
@@ -97,6 +116,10 @@ def add_engine(out, args, cur, used):
         files = common.files_under(pkg_dir) if os.path.isdir(pkg_dir) else {}
         files = {("(GHC) " + k[len("ghc-root-"):] if k.startswith("ghc-root-") else k): v
                  for k, v in files.items() if v.strip()}  # an empty LICENSE file is no text
+        if "no sha256 match" in row["notes"] or "not in index" in row["notes"]:
+            fail(f"{name}-{version}: the .cabal the build used is not in the Hackage index ({row['notes']})")
+        if row["texts_missing"] != "-":
+            fail(f"{name}-{version}: declared license files missing from the package: {row['texts_missing']}")
         spdx = common.cabal_spdx(row["license"])
         texts = sorted(files.items())
         note = ""
@@ -117,6 +140,8 @@ def add_engine(out, args, cur, used):
         elif name in ecur["no_text"]:
             used.add(("no_text", name))
             nt = ecur["no_text"][name]
+            if row["license"] != nt["declared"]:
+                fail(f"{name}-{version} declares license {row['license']}, curated.json expects {nt['declared']}")
             if has_license_text:
                 fail(f"{name} is curated as having no license text, but texts were collected: {[k for k, _ in texts]}")
             spdx = nt["spdx"] if nt["spdx"] != "none" else spdx
@@ -137,19 +162,7 @@ def add_engine(out, args, cur, used):
     for v in ecur["vendored"]:
         if "covered" in v:
             continue
-        t = v["text"]
-        if "template" in t:
-            text = common.template(t["template"], v["holder"])
-            if "copyright_line" in t:
-                text = re.sub(r"^Copyright .*$", t["copyright_line"], text, count=1, flags=re.MULTILINE)
-            texts = [(f"standard {v['spdx']} text", text)]
-        elif "vendored" in t:
-            texts = [(f"texts/{t['vendored']}", common.read_text(os.path.join(common.HERE, "texts", t["vendored"])))]
-        else:
-            src = common.read_text(os.path.join(args.repo, t["file"]))
-            start = src.index(t["from"])
-            end = src.index(t["to"], start) + len(t["to"])
-            texts = [(f"{t['file']} (header)", src[start:end])]
+        texts = [render_text(v["text"], args.repo, v["spdx"], v["holder"])]
         out.add("engine-vendored", v["name"], "", v["spdx"], texts, holder=v["holder"],
                 source=f"{FORK}/tree/{args.tag}/{os.path.dirname(v['files'][0])}", note=v["reason"])
 
@@ -210,6 +223,14 @@ def add_cli(out, args, cur, used, node_src):
             fail(f"Go module {mv}: no license recognized in {[k for k, _ in texts]}")
         out.add("cli-go", row["module"], row["version"], spdx, texts,
                 source=f"https://proxy.golang.org/{row['module'].lower()}/@v/{row['version']}.zip")
+
+    # third-party code in the CLI's own sources
+    for v in ccur["vendored"]:
+        if "covered" in v:
+            continue
+        out.add("cli-vendored", v["name"], "", v["spdx"],
+                [render_text(t, args.repo, v["spdx"], v["holder"]) for t in v["texts"]], holder=v["holder"],
+                source=f"{FORK}/tree/{args.tag}/{os.path.dirname(v['files'][0])}", note=v["reason"])
 
     # cli-ext, pkg and the npm packages
     hc = hcur["cli_ext"]
@@ -288,6 +309,7 @@ SECTIONS = [
     ("engine-c", "GRAPHQL ENGINE: C LIBRARIES COMPILED INTO THE EXECUTABLE"),
     ("engine-vendored", "GRAPHQL ENGINE: THIRD-PARTY CODE VENDORED IN PACKAGES OF THIS REPOSITORY"),
     ("cli-go", "CLI: GO STANDARD LIBRARY AND MODULES"),
+    ("cli-vendored", "CLI: THIRD-PARTY CODE IN THE SOURCES OF THE CLI ITSELF"),
     ("cli-npm", "CLI: cli-ext AND THE NPM PACKAGES IT BUNDLES"),
     ("cli-node", "CLI: THE NODE.JS RUNTIME EMBEDDED IN cli-ext"),
 ]
@@ -343,7 +365,8 @@ def render(out, args, cur, counts, libs):
     lines.extend(textwrap.wrap(
         f"Engine: {counts['engine']} Haskell packages, {counts['engine-c']} C libraries and "
         f"{counts['engine-vendored']} third-party sources vendored in its own packages. "
-        f"CLI: {counts['go']} Go modules, {counts['npm']} npm packages and the Node.js "
+        f"CLI: {counts['go']} Go modules, {counts['cli-vendored']} third-party sources in its own code, "
+        f"{counts['npm']} npm packages and the Node.js "
         f"{cur['node']['version']} runtime.", 79, break_on_hyphens=False))
     w("")
 
@@ -435,6 +458,7 @@ def main():
         "engine": sum(1 for c in out.components if c["section"] == "engine"),
         "engine-c": sum(1 for c in out.components if c["section"] == "engine-c"),
         "engine-vendored": sum(1 for c in out.components if c["section"] == "engine-vendored"),
+        "cli-vendored": sum(1 for c in out.components if c["section"] == "cli-vendored"),
         "go": sum(1 for c in out.components if c["section"] == "cli-go") - 1,
         "npm": len({c["name"] for c in out.components if c["section"] == "cli-npm" and c["version"]}),
     }
