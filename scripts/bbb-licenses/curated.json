@@ -11,6 +11,9 @@
   },
 
   "engine": {
+    "ghc_source": {"url": "https://downloads.haskell.org/~ghc/9.14.1/ghc-9.14.1-src.tar.xz",
+                   "sha256": "2a83779c9af86554a3289f2787a38d6aa83d00d136aa9f920361dd693c101e77",
+                   "reason": "license texts of the GHC libraries that are not on Hackage come from this tarball; collect-engine.py records the sha256 it read"},
     "repository_packages": {
       "spdx": "Apache-2.0",
       "reason": "Packages of this repository (cabal.project: server, server/lib/*, server/forks/*) that carry no license field or no license file of their own; they are part of the core GraphQL Engine, under the repository LICENSE",
@@ -18,19 +21,19 @@
                 "hasura-json-encoding", "hasura-prelude", "incremental", "schema-parsers"]
     },
     "no_text": {
-      "dependent-sum": {"spdx": "LicenseRef-PublicDomain", "holder": "James Cook",
+      "dependent-sum": {"declared": "PublicDomain", "spdx": "LicenseRef-PublicDomain", "holder": "James Cook",
                         "reason": "the .cabal declares license PublicDomain and the package ships no license file"},
-      "monad-loops": {"spdx": "LicenseRef-PublicDomain", "holder": "James Cook",
+      "monad-loops": {"declared": "PublicDomain", "spdx": "LicenseRef-PublicDomain", "holder": "James Cook",
                       "reason": "the .cabal declares license PublicDomain and the package ships no license file"},
-      "erf": {"spdx": "BSD-3-Clause", "holder": "Lennart Augustsson", "template": "BSD-3-Clause.txt",
+      "erf": {"declared": "BSD3", "spdx": "BSD-3-Clause", "holder": "Lennart Augustsson", "template": "BSD-3-Clause.txt",
               "reason": "the .cabal declares license BSD3 (author Lennart Augustsson) and the package ships no license file; the standard BSD-3-Clause text is reproduced with the author as holder"},
-      "ghc-debug-convention": {"spdx": "BSD-3-Clause", "holder": "Matthew Pickering", "template": "BSD-3-Clause.txt",
+      "ghc-debug-convention": {"declared": "BSD-3-Clause", "spdx": "BSD-3-Clause", "holder": "Matthew Pickering", "template": "BSD-3-Clause.txt",
                                "reason": "the .cabal declares license BSD-3-Clause (author Matthew Pickering) and the package ships no license file; the standard BSD-3-Clause text is reproduced with the author as holder"},
-      "semaphore-compat": {"spdx": "BSD-3-Clause", "holder": "The GHC Team", "template": "BSD-3-Clause.txt",
+      "semaphore-compat": {"declared": "BSD-3-Clause", "spdx": "BSD-3-Clause", "holder": "The GHC Team", "template": "BSD-3-Clause.txt",
                            "reason": "a GHC library: ghc-pkg reports license BSD-3-Clause and its Hackage release ships no license file; the standard BSD-3-Clause text is reproduced with the GHC Team as holder"},
-      "nonempty-vector": {"spdx": "BSD-3-Clause", "holder": "Emily Pillmore", "template": "BSD-3-Clause.txt",
+      "nonempty-vector": {"declared": "BSD-3-Clause", "spdx": "BSD-3-Clause", "holder": "Emily Pillmore", "template": "BSD-3-Clause.txt",
                           "reason": "the .cabal declares license BSD-3-Clause and copyright (c) 2019-2023 Emily Pillmore, but the LICENSE file of its Hackage release is empty; the standard BSD-3-Clause text is reproduced with that holder"},
-      "system-cxx-std-lib": {"spdx": "none", "holder": "-",
+      "system-cxx-std-lib": {"declared": "BSD-3-Clause", "spdx": "none", "holder": "-",
                              "reason": "a GHC package with no code: it only adds the system C++ standard library to the link, which is a dynamically linked system library and not part of the executable"}
     },
     "chosen_license": {
@@ -117,6 +120,44 @@
     "pkg": {"name": "@yao-pkg/pkg (prelude and bootstrap code in cli-ext)", "holder": "Vercel, Inc. and contributors", "spdx": "MIT", "text": "pkg-LICENSE",
             "reason": "pkg packages cli-ext and writes its own prelude and bootstrap code into the executable"},
     "go_compiled_files": ["github.com/cyphar/filepath-securejoin"],
+    "vendored": [
+      {"name": "golang-migrate/migrate (code in the CLI, package migrate)", "holder": "Matthias Kadenbach (original work), Dale Hui (modified work)",
+       "spdx": "MIT", "texts": [{"vendored": "golang-migrate-migrate-LICENSE"}],
+       "files": ["cli/migrate/migrate.go"],
+       "evidence": [{"file": "cli/migrate/migrate.go", "contains": "This package is borrowed from https://github.com/golang-migrate/migrate"}],
+       "reason": "the migrate package of the CLI is borrowed from golang-migrate/migrate, which is not a linked module; its LICENSE (MIT) at commit a746b101346e08a053e579a1a9259b79ecd8a9fd of github.com/golang-migrate/migrate is kept in texts/"},
+      {"name": "kubectl (plugin handler code in the CLI, commands/plugins.go)", "holder": "The Kubernetes Authors",
+       "spdx": "Apache-2.0", "texts": [{"file": "cli/commands/plugins.go", "from": "Copyright 2014 The Kubernetes Authors.", "to": "limitations under the License."},
+                                        {"vendored": "kubectl-LICENSE"}],
+       "files": ["cli/commands/plugins.go"],
+       "evidence": [{"file": "cli/commands/plugins.go", "contains": "Most of the plugin handler code is borrowed from the kubectl codebase."}],
+       "reason": "the plugin handler code is borrowed from kubectl, which is not a linked module; the notice is quoted from the file header and the LICENSE of github.com/kubernetes/kubectl at commit 247d732a1c99295b3ad334285b58a92d88f3e0d9 is kept in texts/"},
+      {"name": "krew (plugin management code in the CLI, packages plugins, plugins/download, plugins/paths and the plugins_* commands)", "holder": "The Kubernetes Authors",
+       "spdx": "Apache-2.0", "texts": [{"file": "cli/plugins/download/downloader.go", "from": "Copyright 2019 The Kubernetes Authors.", "to": "limitations under the License."},
+                                        {"vendored": "krew-LICENSE"}],
+       "files": ["cli/plugins/move.go", "cli/plugins/plugins.go", "cli/plugins/scanner.go", "cli/plugins/types.go", "cli/plugins/util.go",
+                 "cli/plugins/download/downloader.go", "cli/plugins/download/fetch.go", "cli/plugins/download/verifier.go",
+                 "cli/plugins/paths/paths.go", "cli/commands/plugins_install.go", "cli/commands/plugins_list.go",
+                 "cli/commands/plugins_uninstall.go", "cli/commands/plugins_upgrade.go"],
+       "evidence": [{"file": "cli/plugins/plugins.go", "contains": "some of the code here is borrowed from the krew codebse (kubernetes)"},
+                    {"file": "cli/plugins/download/downloader.go", "contains": "Copyright 2019 The Kubernetes Authors."}],
+       "reason": "these files are borrowed from krew (kubernetes-sigs/krew), which is not a linked module; the notice is quoted from the file headers and the LICENSE of github.com/kubernetes-sigs/krew at commit 2799d5c1bae04c1365e52ded602f7d5468b3a083 is kept in texts/"},
+      {"name": "go-update (code in the CLI, package update)", "holder": "Alan Shreve",
+       "spdx": "Apache-2.0", "texts": [{"vendored": "go-update-LICENSE"}, {"template": "Apache-2.0.txt"}],
+       "files": ["cli/update/update.go", "cli/update/hide_noop.go", "cli/update/hide_windows.go"],
+       "evidence": [{"file": "cli/update/update.go", "contains": "https://github.com/inconshreveable/go-update"},
+                    {"file": "cli/update/hide_noop.go", "contains": "https://github.com/inconshreveable/go-update/blob/master/hide_windows.go"}],
+       "reason": "the update package is adapted and partly copied from inconshreveable/go-update, which is not a linked module; its LICENSE (the Apache-2.0 notice of Alan Shreve) at commit 8152e7eb6ccf8679a64582a66b78519688d156ad is kept in texts/, followed by the Apache License 2.0 it refers to"},
+      {"name": "kr/text (a function adapted in the CLI, commands/docs.go)", "holder": "Keith Rarick",
+       "spdx": "MIT", "texts": [{"vendored": "kr-text-License"}],
+       "files": ["cli/commands/docs.go"],
+       "evidence": [{"file": "cli/commands/docs.go", "contains": "adapted from: https://github.com/kr/text/blob/main/indent.go"}],
+       "reason": "indentString is adapted from kr/text, which is not a linked module; its License (MIT) at commit 8ec235ee9246453d64081cb5f2c8af2d5f8dccd8 of github.com/kr/text is kept in texts/"},
+      {"name": "cobra (a function taken into the CLI, commands/docs.go)",
+       "covered": "printOptionsReST is taken from spf13/cobra, which is linked into the CLI and listed with its own LICENSE",
+       "files": ["cli/commands/docs.go"],
+       "evidence": [{"file": "cli/commands/docs.go", "contains": "taken from https://github.com/spf13/cobra/blob/master/doc/rest_docs.go"}]}
+    ],
     "go_overrides": {
       "github.com/cyphar/filepath-securejoin": {
         "spdx": "BSD-3-Clause", "texts": ["LICENSE.BSD"], "require_spdx": "BSD-3-Clause",
@@ -206,7 +247,7 @@
   },
 
   "expect": {
-    "about": "Counts measured on release v2.50.7-bbb.5 (conference of 2026-12-07). A bump that changes them fails the test until the new inventory is reviewed and these numbers updated.",
+    "about": "Counts measured on release v2.50.7-bbb.5 (license review of 2026-12-07). A bump that changes them fails the test until the new inventory is reviewed and these numbers updated.",
     "engine_packages": 339,
     "go_modules": 99,
     "npm_package_names": 285

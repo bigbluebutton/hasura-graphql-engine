@@ -53,7 +53,9 @@ The fork and every modification listed here are distributed under the same
   file names as the system libraries it loads; `collect-cli.py` (CLI jobs) reads the CLI executable: its Go
   build information and modules (with the license files of each compiled package directory), the npm packages of the pkg snapshot of cli-ext and the
   Node.js runtime embedded in it. `generate.py` writes `hasura-licenses.txt` from those
-  inputs and `curated.json` (the judgments the inputs cannot make, each with its reason),
+  inputs and `curated.json` (the judgments the inputs cannot make, each with its reason,
+  including the third-party code carried in the engine's repository packages and in the
+  CLI's own module),
   and `test.py` checks the result, including the claims of the CLI license review of
   release `v2.50.7-bbb.5`. See `scripts/bbb-licenses/README.md`.
 - `BBB-CHANGES.md` (this file) and a fork notice at the top of `README.md`.

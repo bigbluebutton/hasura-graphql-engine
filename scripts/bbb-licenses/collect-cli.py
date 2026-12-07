@@ -12,9 +12,9 @@ Run from the repository root of the cli job, after the CLI is built. Writes into
                        keeping their relative path, those in the directory of each
                        compiled package of the module and in its parents up to the root
   go-package-licenses.tsv  those nested files, with the compiled packages they apply to
-  go-list.tsv          per compiled Go package: module, directory, the SPDX line of
-                       each compiled file of the modules listed in curated.json
-                       (go_compiled_files), to show which of their files are linked
+  go-list.tsv          per compiled Go package: module, package, and for the modules listed
+                       in curated.json (go_compiled_files) and the CLI's own module, each
+                       compiled file with its SPDX line
   go-LICENSE           the license of the Go standard library and runtime (GOROOT)
   npm-packages.tsv     the npm packages in the pkg snapshot of cli-ext, with
                        name, version, license field and author from their package.json
@@ -143,7 +143,8 @@ def collect_go(args, curated, out):
     goroot = run(["go", "env", "GOROOT"]).strip()
     shutil.copyfile(os.path.join(goroot, "LICENSE"), os.path.join(out, "go-LICENSE"))
 
-    watched = set(curated["cli"]["go_compiled_files"])
+    main = re.search(r"^\s*mod\s+(\S+)", info, re.MULTILINE).group(1)
+    watched = set(curated["cli"]["go_compiled_files"]) | {main}
     with open(os.path.join(out, "go-list.tsv"), "w") as f:
         f.write("module\tpackage\tfile\tspdx\n")
         for module, package, directory, files, _mod_dir in packages:
