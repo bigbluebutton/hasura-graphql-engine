@@ -43,6 +43,19 @@ The fork and every modification listed here are distributed under the same
   from source. On `v*-bbb.*` tags, the engine and CLI binaries are published in the
   GitHub release and included in `SHA256SUMS`, with non-colliding build info.
   The console JavaScript is fetched from the CDN only when `hasura console` is run.
+  Every run also generates and checks `hasura-licenses.txt` (job `licenses`). On tags,
+  the release adds it and the migration entrypoint of the cli-migrations image
+  (`packaging/cli-migrations/v3/docker-entrypoint.sh`) as assets, one `SHA256SUMS` line
+  each after the binaries.
+- `scripts/bbb-licenses/`: the license file of a release. `collect-engine.py` (engine
+  build jobs) reads the cabal build plan and collects the license texts of every package
+  linked into the engine, and the NEEDED entries of the engine executable, which the
+  file names as the system libraries it loads; `collect-cli.py` (CLI jobs) reads the CLI executable: its Go
+  build information and modules (with the license files of each compiled package directory), the npm packages of the pkg snapshot of cli-ext and the
+  Node.js runtime embedded in it. `generate.py` writes `hasura-licenses.txt` from those
+  inputs and `curated.json` (the judgments the inputs cannot make, each with its reason),
+  and `test.py` checks the result, including the claims of the CLI license review of
+  release `v2.50.7-bbb.5`. See `scripts/bbb-licenses/README.md`.
 - `BBB-CHANGES.md` (this file) and a fork notice at the top of `README.md`.
 
 ## Prometheus metrics endpoint (phase 1)

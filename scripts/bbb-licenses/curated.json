@@ -1,0 +1,185 @@
+{
+  "about": "Judgments the license inputs cannot make on their own, each with the reason and, where one exists, the check the test runs. A bump that changes what is linked fails the test until this file is reviewed.",
+
+  "hasura": {
+    "engine": {"spdx": "Apache-2.0", "file": "LICENSE", "holder": "Hasura, Inc.",
+               "reason": "the engine is built from the server directory, which V2-README.md (License) places under the Apache License 2.0"},
+    "cli": {"spdx": "Apache-2.0", "file": "LICENSE", "holder": "Hasura, Inc.",
+            "reason": "the CLI is built from the cli directory, which V2-README.md (License) keeps out of the MIT licensed other contents, so it is under the same Apache License 2.0"},
+    "cli_ext": {"spdx": "MIT", "file": "LICENSE-community", "holder": "Hasura Technologies Private Limited",
+                "reason": "V2-README.md: all other contents except server, cli and console are under the MIT License (LICENSE-community); cli-ext/package.json declares no license"}
+  },
+
+  "engine": {
+    "repository_packages": {
+      "spdx": "Apache-2.0",
+      "reason": "Packages of this repository (cabal.project: server, server/lib/*, server/forks/*) that carry no license field or no license file of their own; they are part of the core GraphQL Engine, under the repository LICENSE",
+      "names": ["arrows-extra", "dc-api", "graphql-engine", "hasura-base", "hasura-error-message", "hasura-extras",
+                "hasura-json-encoding", "hasura-prelude", "incremental", "schema-parsers"]
+    },
+    "no_text": {
+      "dependent-sum": {"spdx": "LicenseRef-PublicDomain", "holder": "James Cook",
+                        "reason": "the .cabal declares license PublicDomain and the package ships no license file"},
+      "monad-loops": {"spdx": "LicenseRef-PublicDomain", "holder": "James Cook",
+                      "reason": "the .cabal declares license PublicDomain and the package ships no license file"},
+      "erf": {"spdx": "BSD-3-Clause", "holder": "Lennart Augustsson", "template": "BSD-3-Clause.txt",
+              "reason": "the .cabal declares license BSD3 (author Lennart Augustsson) and the package ships no license file; the standard BSD-3-Clause text is reproduced with the author as holder"},
+      "ghc-debug-convention": {"spdx": "BSD-3-Clause", "holder": "Matthew Pickering", "template": "BSD-3-Clause.txt",
+                               "reason": "the .cabal declares license BSD-3-Clause (author Matthew Pickering) and the package ships no license file; the standard BSD-3-Clause text is reproduced with the author as holder"},
+      "semaphore-compat": {"spdx": "BSD-3-Clause", "holder": "The GHC Team", "template": "BSD-3-Clause.txt",
+                           "reason": "a GHC library: ghc-pkg reports license BSD-3-Clause and its Hackage release ships no license file; the standard BSD-3-Clause text is reproduced with the GHC Team as holder"},
+      "nonempty-vector": {"spdx": "BSD-3-Clause", "holder": "Emily Pillmore", "template": "BSD-3-Clause.txt",
+                          "reason": "the .cabal declares license BSD-3-Clause and copyright (c) 2019-2023 Emily Pillmore, but the LICENSE file of its Hackage release is empty; the standard BSD-3-Clause text is reproduced with that holder"},
+      "system-cxx-std-lib": {"spdx": "none", "holder": "-",
+                             "reason": "a GHC package with no code: it only adds the system C++ standard library to the link, which is a dynamically linked system library and not part of the executable"}
+    },
+    "chosen_license": {
+      "th-lift": {"spdx": "BSD-3-Clause", "texts": ["COPYING", "BSD3"],
+                  "reason": "COPYING: the package can be used under either the GPL v2 or the 3-clause BSD license; the .cabal declares BSD3, so it is used under BSD-3-Clause and the GPL-2 text is not reproduced"}
+    },
+    "vendored": [
+      {"name": "ip (vendored in hasura-extras as Net.IPv4 and Net.IPv6)", "package": "hasura-extras",
+       "holder": "Andrew Martin", "spdx": "BSD-3-Clause",
+       "text": {"file": "server/lib/hasura-extras/src/Net/IPv4.hs", "from": "Copyright Andrew Martin (c) 2016", "to": "OF THE POSSIBILITY OF SUCH DAMAGE."},
+       "files": ["server/lib/hasura-extras/src/Net/IPv4.hs", "server/lib/hasura-extras/src/Net/IPv6.hs"],
+       "evidence": [{"file": "server/lib/hasura-extras/src/Net/IPv4.hs", "contains": "Vendored from the 'ip' package at 7cbe515d6"},
+                    {"file": "server/lib/hasura-extras/src/Net/IPv6.hs", "contains": "Vendored from the 'ip' package at 7cbe515d6"}],
+       "reason": "both modules are vendored from the ip package at 7cbe515d6 and carry its BSD-3-Clause license in their header, reproduced here"},
+      {"name": "http-client-restricted (portions in hasura-extras, Network.HTTP.Client.Restricted)", "package": "hasura-extras",
+       "holder": "Joey Hess", "spdx": "MIT",
+       "text": {"template": "MIT.txt"},
+       "files": ["server/lib/hasura-extras/src/Network/HTTP/Client/Restricted.hs"],
+       "evidence": [{"file": "server/lib/hasura-extras/src/Network/HTTP/Client/Restricted.hs", "contains": "Portions from http-client-restricted Copyright 2018 Joey Hess"}],
+       "reason": "the module header names portions from http-client-restricted (Copyright 2018 Joey Hess, License: MIT); the standard MIT text is reproduced with that holder. Its portions from http-client-tls are covered by the http-client-tls entry"},
+      {"name": "aeson (derived code in aeson-ordered, Data.Aeson.Ordered)", "package": "aeson-ordered",
+       "covered": "the module header names Bryan O'Sullivan and MailRank, Inc.; the aeson-ordered LICENSE (BSD-3-Clause, listed with the package) carries the copyright lines of MailRank, Inc. and the Aeson project contributors, and aeson itself is listed with its own LICENSE",
+       "files": ["server/lib/aeson-ordered/src/Data/Aeson/Ordered.hs"],
+       "evidence": [{"file": "server/lib/aeson-ordered/src/Data/Aeson/Ordered.hs", "contains": "(c) 2011-2016 Bryan O'Sullivan"}]}
+    ],
+    "c_components": [
+      {"name": "mimalloc", "holder": "Microsoft Corporation, Daan Leijen", "spdx": "MIT",
+       "text": "preload-mimalloc/mimalloc/LICENSE", "files": ["preload-mimalloc/mimalloc/src/static.c"],
+       "evidence": {"file": "server/graphql-engine.cabal", "contains": ["common preload-mimalloc", "c-sources:       ../preload-mimalloc/mimalloc/src/static.c", "import: preload-mimalloc"]},
+       "reason": "compiled into the engine executable through the c-sources of the preload-mimalloc stanza that executable graphql-engine imports; not a cabal package, so the build plan does not list it"},
+      {"name": "libdeflate (C library bundled in libdeflate-hs)", "package": "libdeflate-hs", "holder": "Eric Biggers", "spdx": "MIT",
+       "text": "cbits/COPYING",
+       "evidence": {"file": "libdeflate-hs.cabal", "contains": ["c-sources:", "cbits/lib/deflate_compress.c"]},
+       "reason": "libdeflate-hs compiles the libdeflate C sources under cbits/ (c-sources of its .cabal); cbits/COPYING is their license"}
+    ]
+  },
+
+  "system_libraries": {
+    "about": "Names printed for the NEEDED entries of the engine executables and of cli-ext. A soname that is not here fails generate.py.",
+    "sonames": {
+      "libc.so.6": "glibc", "libm.so.6": "glibc", "ld-linux-x86-64.so.2": "glibc", "ld-linux-aarch64.so.1": "glibc",
+      "libstdc++.so.6": "libstdc++", "libgcc_s.so.1": "libgcc_s", "libgmp.so.10": "libgmp", "libpq.so.5": "libpq",
+      "libodbc.so.2": "unixODBC", "libz.so.1": "zlib"
+    }
+  },
+
+  "cli": {
+    "extra_files": {
+      "pkg-LICENSE": "cli-ext/node_modules/@yao-pkg/pkg/LICENSE",
+      "pkg-fetch-license.md": "cli-ext/node_modules/@yao-pkg/pkg-fetch/license.md"
+    },
+    "pkg_fetch": {"name": "@yao-pkg/pkg-fetch (patches applied to the Node.js sources of the runtime)", "holder": "Zeit, Inc.",
+                  "spdx": "MIT", "text": "pkg-fetch-license.md", "lock_key": "node_modules/@yao-pkg/pkg-fetch",
+                  "reason": "the CLI job builds the Node.js runtime of cli-ext with pkg-fetch (need() with forceBuild in build-v2.yml), which applies its patches to the Node.js sources before compiling them"},
+    "pkg": {"name": "@yao-pkg/pkg (prelude and bootstrap code in cli-ext)", "holder": "Vercel, Inc. and contributors", "spdx": "MIT", "text": "pkg-LICENSE",
+            "reason": "pkg packages cli-ext and writes its own prelude and bootstrap code into the executable"},
+    "go_compiled_files": ["github.com/cyphar/filepath-securejoin"],
+    "go_overrides": {
+      "github.com/cyphar/filepath-securejoin": {
+        "spdx": "BSD-3-Clause", "texts": ["LICENSE.BSD"], "require_spdx": "BSD-3-Clause",
+        "reason": "the module carries BSD-3-Clause and MPL-2.0 files; only files with SPDX-License-Identifier BSD-3-Clause are compiled into the CLI (checked against go list -deps of ./cmd/hasura for the target architecture)"}
+    },
+    "markers": [
+      "punycode", "SipHash", "internal/deps/minimatch", "MapStaticCodeToLargePages", "internal/freeze_intrinsics",
+      "hdr_histogram", "writeHeapSnapshot", "internal/fs/rimraf", "internal/fs/cp", "internal/process/finalization",
+      "internal/streams/fast-utf8-stream", "swc", "absl", "hwy", "DoubleToStringConverter", "fp16",
+      "__itt_", "LIEF", "postject", "crdtp", "corepack/dist"
+    ]
+  },
+
+  "node": {
+    "version": "24.22.1",
+    "source_url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1.tar.xz",
+    "source_sha256": "4f5379796280cdaeb0c2f358fd04b6a16cc4fb7dfa83b5a8c91a9d963b435231",
+    "core": {"spdx": "MIT", "holder": "Node.js contributors; Joyent, Inc. and other Node contributors"},
+    "included": {
+      "Acorn": {"spdx": "MIT", "probe": {"versions": "acorn"}},
+      "c-ares": {"spdx": "MIT", "probe": {"versions": "ares"}},
+      "merve": {"spdx": "MIT", "probe": {"versions": "merve"}},
+      "amaro": {"spdx": "MIT", "probe": {"versions": "amaro"}},
+      "swc": {"spdx": "Apache-2.0", "probe": {"marker": "swc"}},
+      "ICU": {"spdx": "Unicode-3.0", "probe": {"versions": "icu"},
+              "gpl_reason": "the GPL texts inside the ICU section cover ICU's build scripts (pkg.m4, config.guess), which are not compiled into the runtime"},
+      "libuv": {"spdx": "MIT", "probe": {"versions": "uv"}},
+      "llhttp": {"spdx": "MIT", "probe": {"versions": "llhttp"}},
+      "undici": {"spdx": "MIT", "probe": {"versions": "undici"}},
+      "OpenSSL": {"spdx": "Apache-2.0", "probe": {"versions": "openssl"}},
+      "Punycode.js": {"spdx": "MIT", "probe": {"marker": "punycode"}},
+      "V8": {"spdx": "BSD-3-Clause", "probe": {"versions": "v8"}},
+      "SipHash": {"spdx": "CC0-1.0", "probe": {"marker": "SipHash"}},
+      "zlib": {"spdx": "Zlib", "probe": {"versions": "zlib"}},
+      "simdjson": {"spdx": "Apache-2.0", "probe": {"versions": "simdjson"}},
+      "simdutf": {"spdx": "MIT", "probe": {"versions": "simdutf"}},
+      "ada": {"spdx": "MIT", "probe": {"versions": "ada"}},
+      "minimatch": {"spdx": "BlueOak-1.0.0", "probe": {"marker": "internal/deps/minimatch"}},
+      "nghttp2": {"spdx": "MIT", "probe": {"versions": "nghttp2"}},
+      "large_pages": {"spdx": "MIT", "probe": {"marker": "MapStaticCodeToLargePages"}},
+      "caja": {"spdx": "Apache-2.0", "probe": {"marker": "internal/freeze_intrinsics"}},
+      "brotli": {"spdx": "MIT", "probe": {"versions": "brotli"}},
+      "zstd": {"spdx": "BSD-3-Clause", "probe": {"versions": "zstd"}},
+      "HdrHistogram": {"spdx": "CC0-1.0", "probe": {"marker": "hdr_histogram"}},
+      "node-heapdump": {"spdx": "ISC", "probe": {"marker": "writeHeapSnapshot"}},
+      "rimraf": {"spdx": "ISC", "probe": {"marker": "internal/fs/rimraf"}},
+      "uvwasi": {"spdx": "MIT", "probe": {"versions": "uvwasi"}},
+      "node-fs-extra": {"spdx": "MIT", "probe": {"marker": "internal/fs/cp"}},
+      "on-exit-leak-free": {"spdx": "MIT", "probe": {"marker": "internal/process/finalization"}},
+      "sonic-boom": {"spdx": "MIT", "probe": {"marker": "internal/streams/fast-utf8-stream"}}
+    },
+    "excluded": {
+      "ittapi": {"reason": "VTune JIT support is not compiled in", "check": {"marker_absent": "__itt_"}},
+      "LIEF": {"reason": "used by the single executable application tooling, not compiled into this runtime", "check": {"marker_absent": "LIEF"}},
+      "postject": {"reason": "a test fixture of Node.js", "check": {"marker_absent": "postject"}},
+      "corepack": {"reason": "installed next to the node executable by the install step, not compiled into it", "check": {"marker_absent": "corepack/dist"}},
+      "npm": {"reason": "the runtime is built without npm", "check": {"config": "node_install_npm", "equals": false}},
+      "inspector_protocol": {"reason": "the runtime is built without the inspector", "check": {"config": "v8_enable_inspector", "equals": 0, "marker_absent": "crdtp"}},
+      "ngtcp2": {"reason": "the runtime is built without QUIC", "check": {"versions_empty": "ngtcp2"}},
+      "nghttp3": {"reason": "the runtime is built without QUIC", "check": {"versions_empty": "nghttp3"}},
+      "GYP": {"reason": "build tool, not compiled into the runtime"},
+      "jinja2": {"reason": "build tool of the inspector protocol, not compiled into the runtime"},
+      "markupsafe": {"reason": "build tool of the inspector protocol, not compiled into the runtime"},
+      "cpplint.py": {"reason": "lint tool, not compiled into the runtime"},
+      "gypi_to_gn.py": {"reason": "build tool, not compiled into the runtime"},
+      "gtest": {"reason": "test framework, not compiled into the runtime"}
+    },
+    "additional": [
+      {"name": "fp16 (in V8)", "holder": "Facebook Inc., Georgia Institute of Technology, Google LLC", "spdx": "MIT", "text": {"node": "deps/v8/third_party/fp16/LICENSE"},
+       "evidence": {"node": "tools/v8_gypfiles/v8.gyp", "contains": "'fp16'"}, "reason": "header-only library that V8 includes; not listed in the Node.js LICENSE"},
+      {"name": "fast_float (in V8)", "holder": "The fast_float authors", "spdx": "MIT", "text": {"vendored": "fast_float-LICENSE-MIT"},
+       "evidence": {"node": "deps/v8/src/numbers/conversions.cc", "contains": "third_party/fast_float/src/include/fast_float/fast_float.h"},
+       "reason": "header-only library that V8 includes; the Node.js source tarball does not ship its license file, so the text (LICENSE-MIT of fastfloat/fast_float at revision cb1d42aaa1e14b09e1452cfdef373d051b8c02a4, named in deps/v8/third_party/fast_float/README.v8) is kept in texts/"},
+      {"name": "rapidhash (in V8)", "holder": "Nicolas De Carli", "spdx": "BSD-2-Clause", "text": {"node": "deps/v8/third_party/rapidhash-v8/LICENSE"},
+       "evidence": {"node": "deps/v8/src/numbers/hash-seed.cc", "contains": "third_party/rapidhash-v8/secret.h"}, "reason": "header-only code that V8 includes; not listed in the Node.js LICENSE"},
+      {"name": "abseil-cpp (in V8)", "holder": "The Abseil Authors", "spdx": "Apache-2.0", "text": {"node": "deps/v8/third_party/abseil-cpp/LICENSE"},
+       "evidence": {"marker": "absl"}, "reason": "compiled into V8; not listed in the Node.js LICENSE"},
+      {"name": "highway (in V8)", "holder": "Google LLC", "spdx": "Apache-2.0", "text": {"node": "deps/v8/third_party/highway/LICENSE"},
+       "evidence": {"marker": "hwy"}, "reason": "compiled into V8; not listed in the Node.js LICENSE"},
+      {"name": "array sort builtin of V8, derived from CPython", "holder": "Python Software Foundation", "spdx": "PSF-2.0", "text": {"node": "deps/v8/third_party/v8/builtins/LICENSE"},
+       "evidence": {"node": "deps/v8/third_party/v8/builtins/array-sort.tq", "contains": "Python Software Foundation"}, "reason": "V8 compiles this builtin; not listed in the Node.js LICENSE"},
+      {"name": "double-conversion (in V8)", "holder": "the V8 project authors", "spdx": "BSD-3-Clause", "text": {"same_as": "V8"},
+       "evidence": {"marker": "DoubleToStringConverter"}, "reason": "part of V8's own code (src/base/numbers), under the V8 license"},
+      {"name": "SQLite", "holder": "none (public domain)", "spdx": "LicenseRef-PublicDomain", "text": {"node_excerpt": "deps/sqlite/sqlite3.c", "from": "** The author disclaims copyright", "lines": 7},
+       "evidence": {"versions": "sqlite"}, "reason": "compiled in (process.versions.sqlite); public domain, so there is no license file"}
+    ]
+  },
+
+  "expect": {
+    "about": "Counts measured on release v2.50.7-bbb.5 (conference of 2026-12-07). A bump that changes them fails the test until the new inventory is reviewed and these numbers updated.",
+    "engine_packages": 339,
+    "go_modules": 99,
+    "npm_package_names": 285
+  }
+}
