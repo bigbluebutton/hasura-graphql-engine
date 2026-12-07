@@ -318,36 +318,116 @@ def check_libraries(ch, engine_dirs, cli_dirs, cur, text):
              m and not problems, "; ".join(problems) or f"engine {measured.get('engine')}; cli-ext {measured.get('cli-ext')}")
 
 
-MARKER = re.compile(r"Original license|Portions from|Vendored from|copyright", re.IGNORECASE)
-SOURCE_EXT = (".hs", ".hsc", ".lhs", ".c", ".h")
+# Notices of third-party code: license headers, provenance comments and copyright lines.
+MARKER = re.compile(r"Original license|Portions (taken )?from|Vendored from|Taken from|based on (the )?code from"
+                    r"|copied from|license for \S+ follows|copyright", re.IGNORECASE)
+PROVENANCE = re.compile(r"Original license|Portions|Vendored|Taken from|based on|copied from|license for", re.IGNORECASE)
+SOURCE_EXT = (".hs", ".hsc", ".lhs", ".hs-boot")
 
 
-def compiled_sources(repo, rel, name):
-    """Source files of the components of a repository package linked into the engine: its
-    libraries (and, for graphql-engine, executable graphql-engine), with the common stanzas."""
-    cabal = common.read_text(os.path.join(repo, rel, f"{name}.cabal"))
-    files, take = set(), False
-    for line in cabal.splitlines():
-        if line and not line[0].isspace() and not line.startswith("--"):
+DERIVED = re.compile(r"Taken from|based on (the )?code from|copied from", re.IGNORECASE)
+PACKAGE_REF = re.compile(r"\bpackage\b|hackage\.haskell\.org|github\.com|\b[A-Za-z][\w-]*-\d+(\.\d+)+\b")
+
+
+def is_notice(line, plan_names=frozenset()):
+    """A line that marks third-party code. Copyright lines naming only Hasura are Hasura's own;
+    a 'taken from' or 'copied from' comment counts only when it names a package: the word
+    package, a Hackage or GitHub address, a name-version, or a hyphenated package name of the
+    build plan."""
+    if not MARKER.search(line):
+        return False
+    if not PROVENANCE.search(line) and "hasura" in line.lower():
+        return False
+    if DERIVED.search(line) and not re.search(r"Original license|Portions|Vendored|license for", line, re.IGNORECASE):
+        words = set(re.findall(r"[A-Za-z][\w]*(?:-[A-Za-z0-9]+)+", line))
+        return bool(PACKAGE_REF.search(line) or words & plan_names)
+    return True
+
+
+def linked_components(plan):
+    """{package: {component names}} of the units in the closure of exe:graphql-engine."""
+    units = {u["id"]: u for u in plan["install-plan"]}
+    root = next(u["id"] for u in units.values()
+                if (u.get("pkg-name"), u.get("component-name")) == ("graphql-engine", "exe:graphql-engine"))
+    seen, todo, out = set(), [root], {}
+    while todo:
+        uid = todo.pop()
+        if uid in seen:
+            continue
+        seen.add(uid)
+        u = units[uid]
+        comps = [u["component-name"]] if "component-name" in u else [
+            c for c in u.get("components", {}) if re.match(r"^lib(:.*)?$", c)]
+        out.setdefault(u.get("pkg-name"), set()).update(comps)
+        deps = list(u.get("depends", []))
+        for c in comps:
+            deps += u.get("components", {}).get(c, {}).get("depends", [])
+        todo += [d for d in deps if d not in seen]
+    return out
+
+
+def cabal_stanzas(text):
+    """[(kind, name, {field: [values]})] of a .cabal file; continuation lines join their field."""
+    stanzas, cur, field = [], None, None
+    for raw in text.splitlines():
+        line = raw.split("--", 1)[0].rstrip() if raw.lstrip().startswith("--") else raw.rstrip()
+        if not line.strip():
+            continue
+        if not line[0].isspace():
             head = line.split()
-            kind = head[0].lower()
-            take = (kind in ("library", "common")
-                    or (kind == "executable" and name == "graphql-engine" and head[1:2] == ["graphql-engine"]))
+            cur = (head[0].lower(), head[1] if len(head) > 1 else "", {})
+            stanzas.append(cur)
+            field = None
             continue
-        if not take:
+        if cur is None:
             continue
-        m = re.match(r"\s*(hs-source-dirs|c-sources)\s*:\s*(.*)", line, re.IGNORECASE)
-        if not m:
-            continue
-        for item in re.split(r"[,\s]+", m.group(2).strip()):
-            if not item:
-                continue
-            path = os.path.normpath(os.path.join(repo, rel, item))
-            if m.group(1).lower() == "c-sources":
-                files.add(path)
-            else:
-                for dirpath, _dirs, names in os.walk(path):
-                    files.update(os.path.join(dirpath, n) for n in names if n.endswith(SOURCE_EXT))
+        m = re.match(r"\s*([A-Za-z][A-Za-z0-9-]*)\s*:(.*)$", line)
+        if m and (field is None or len(line) - len(line.lstrip()) <= field[1]):
+            field = (m.group(1).lower(), len(line) - len(line.lstrip()))
+            cur[2].setdefault(field[0], []).extend(re.split(r"[,\s]+", m.group(2).strip()))
+        elif field:
+            cur[2].setdefault(field[0], []).extend(re.split(r"[,\s]+", line.strip()))
+    for _k, _n, fields in stanzas:
+        for k in fields:
+            fields[k] = [v for v in fields[k] if v]
+    return stanzas
+
+
+def compiled_sources(repo, rel, name, components):
+    """Source files of the components of a repository package that the plan links into the
+    engine (its main library, the named sublibraries the plan lists, executable
+    graphql-engine for graphql-engine), with the common stanzas they import: the modules
+    they list, found under their hs-source-dirs (the package directory when none), plus
+    their c-sources and main-is."""
+    pkg_dir = os.path.join(repo, rel)
+    stanzas = cabal_stanzas(common.read_text(os.path.join(pkg_dir, f"{name}.cabal")))
+    commons = {n: f for k, n, f in stanzas if k == "common"}
+    wanted = []
+    for kind, sname, fields in stanzas:
+        comp = {"library": "lib" if not sname else f"lib:{sname}", "executable": f"exe:{sname}"}.get(kind)
+        if comp and comp in components:
+            wanted.append(fields)
+    files = set()
+    for fields in wanted:
+        merged, stack = {}, [fields]
+        while stack:
+            f = stack.pop()
+            for k, v in f.items():
+                merged.setdefault(k, []).extend(v)
+            stack += [commons[i] for i in f.get("import", []) if i in commons]
+        dirs = merged.get("hs-source-dirs") or ["."]
+        for mod in merged.get("exposed-modules", []) + merged.get("other-modules", []):
+            for d in dirs:
+                for ext in SOURCE_EXT:
+                    path = os.path.normpath(os.path.join(pkg_dir, d, mod.replace(".", "/") + ext))
+                    if os.path.isfile(path):
+                        files.add(path)
+        for main in merged.get("main-is", []):
+            for d in dirs:
+                path = os.path.normpath(os.path.join(pkg_dir, d, main))
+                if os.path.isfile(path):
+                    files.add(path)
+        files.update(os.path.normpath(os.path.join(pkg_dir, c)) for c in merged.get("c-sources", []))
     return files
 
 
@@ -371,19 +451,27 @@ def check_vendored(ch, engine_dirs, inv, cur, repo):
     covered = {os.path.normpath(os.path.join(repo, f))
                for v in vend + cur["engine"]["c_components"] for f in v.get("files", [])}
     rows = [r for r in common.read_tsv(os.path.join(engine_dirs[0], "units.tsv")) if r["source"] == "local"]
-    flagged, scanned = [], 0
+    plan = common.read_json(os.path.join(engine_dirs[0], "plan.json"))
+    linked = linked_components(plan)
+    plan_names = frozenset(u["pkg-name"] for u in plan["install-plan"] if "-" in u.get("pkg-name", ""))
+    flagged, empty, counts = [], [], {}
     for r in rows:
         m = re.search(r"this repository \(([^)]*)\)", r["notes"])
-        for path in sorted(compiled_sources(repo, m.group(1) if m else "server", r["package"])):
-            scanned += 1
+        paths = sorted(compiled_sources(repo, m.group(1) if m else "server", r["package"], linked.get(r["package"], set())))
+        counts[r["package"]] = len(paths)
+        if not paths:
+            empty.append(r["package"])
+        for path in paths:
             for line in common.read_text(path).splitlines():
-                if MARKER.search(line) and not ("copyright" in line.lower() and "hasura" in line.lower()
-                                                and not re.search(r"Original license|Portions from|Vendored from", line)):
+                if is_notice(line, plan_names):
                     if path not in covered:
-                        flagged.append(f"{os.path.relpath(path, repo)}: {line.strip()[:60]}")
+                        flagged.append(f"{os.path.relpath(path, repo)}: {line.strip()[:70]}")
                     break
-    ch.claim("E9", "no compiled source of a repository package carries a third-party notice without a curated entry",
-             scanned and not flagged, "; ".join(flagged) or f"{scanned} source files of {len(rows)} packages scanned")
+    detail = "; ".join(flagged + [f"{p}: no source file found" for p in empty])
+    ch.claim("E9", "the sources of the linked components of the repository packages carry no third-party notice "
+             "without a curated entry", not flagged and not empty,
+             detail or f"{sum(counts.values())} source files of {len(rows)} packages scanned ("
+             + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + ")")
 
 
 def check_mpl(ch, inv, text):

@@ -139,7 +139,12 @@ def add_engine(out, args, cur, used):
             continue
         t = v["text"]
         if "template" in t:
-            texts = [(f"standard {v['spdx']} text", common.template(t["template"], v["holder"]))]
+            text = common.template(t["template"], v["holder"])
+            if "copyright_line" in t:
+                text = re.sub(r"^Copyright .*$", t["copyright_line"], text, count=1, flags=re.MULTILINE)
+            texts = [(f"standard {v['spdx']} text", text)]
+        elif "vendored" in t:
+            texts = [(f"texts/{t['vendored']}", common.read_text(os.path.join(common.HERE, "texts", t["vendored"])))]
         else:
             src = common.read_text(os.path.join(args.repo, t["file"]))
             start = src.index(t["from"])
