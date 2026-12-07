@@ -2,7 +2,9 @@ name: Build v2 (BBB)
 
 # Builds the community edition graphql-engine binary from source for the jammy
 # and noble Ubuntu LTS lines on amd64 and arm64. A v*-bbb.* tag publishes one
-# binary per distro and architecture.
+# binary per distro and architecture, the CLI per architecture, the license
+# file of both (hasura-licenses.txt) and the migration entrypoint of the
+# cli-migrations image (docker-entrypoint.sh).
 #
 # amd64 jobs run on ubuntu-24.04 and arm64 jobs run on ubuntu-24.04-arm, each
 # inside its pinned Ubuntu distro container. The ubuntu-22.04 runner label is
@@ -159,6 +161,21 @@ jobs:
             build-info-cli-linux-${{ matrix.arch }}.txt
           retention-days: 14
 
+      # The license inputs of the CLI: its Go build information and modules, the npm
+      # packages of the pkg snapshot of cli-ext and the Node.js runtime embedded in it.
+      - name: Collect CLI license inputs
+        run: |
+          OUT=cli-license-inputs-${{ matrix.arch }}
+          python3 scripts/bbb-licenses/collect-cli.py --arch ${{ matrix.arch }} \
+            --cli hasura-cli-linux-${{ matrix.arch }} --out "$OUT"
+          tar -czf "$OUT.tar.gz" "$OUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-license-inputs-${{ matrix.arch }}
+          path: cli-license-inputs-${{ matrix.arch }}.tar.gz
+          retention-days: 14
+
   build:
     strategy:
       fail-fast: false
@@ -259,9 +276,90 @@ jobs:
             ${{ matrix.build_info }}
           retention-days: 14
 
+      # The license inputs of the engine: the build plan and, for every package linked
+      # into exe:graphql-engine, its .cabal file and license texts.
+      - name: Collect engine license inputs
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
+          OUT=engine-license-inputs-${{ matrix.distro }}-${{ matrix.arch }}
+          PATH="$HOME/.ghcup/bin:$PATH" python3 scripts/bbb-licenses/collect-engine.py --out "$OUT" \
+            --exe hasura-graphql-engine-${{ matrix.distro }}-${{ matrix.arch }}
+          tar -czf "$OUT.tar.gz" "$OUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-license-inputs-${{ matrix.distro }}-${{ matrix.arch }}
+          path: engine-license-inputs-${{ matrix.distro }}-${{ matrix.arch }}.tar.gz
+          retention-days: 14
+
+  # hasura-licenses.txt: generated from the license inputs of every engine build and
+  # of both CLIs, then checked by scripts/bbb-licenses/test.py, on every run.
+  licenses:
+    needs: [build, cli]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-license-inputs-*'
+          path: inputs
+
+      - name: Unpack the license inputs
+        run: |
+          for t in inputs/*/*.tar.gz; do tar -xzf "$t" -C inputs; done
+          ls -d inputs/engine-license-inputs-*/ inputs/cli-license-inputs-*/
+
+      - name: Fetch the Node.js source the CLI runtime is built from
+        run: |
+          url=$(python3 -c 'import json; print(json.load(open("scripts/bbb-licenses/curated.json"))["node"]["source_url"])')
+          curl -fsSL --retry 5 --retry-delay 10 -o node-src.tar.xz "$url"
+
+      # The trees of cli and cli-ext here and in the upstream commit BBB-CHANGES.md
+      # names as the base, for the claim that the fork does not modify them.
+      - name: Directory trees of cli and cli-ext
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(grep -o 'commit `[0-9a-f]\{40\}`' BBB-CHANGES.md | head -n1 | tr -d '`' | cut -d' ' -f2)
+          upstream=$(gh api "repos/hasura/graphql-engine/git/trees/$base" \
+            --jq '[.tree[] | select(.path == "cli" or .path == "cli-ext") | {(.path): .sha}] | add')
+          fork=$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$GITHUB_SHA" \
+            --jq '[.tree[] | select(.path == "cli" or .path == "cli-ext") | {(.path): .sha}] | add')
+          echo "{\"fork\": $fork, \"upstream\": $upstream}" | tee trees.json
+
+      - name: Generate hasura-licenses.txt
+        run: |
+          python3 scripts/bbb-licenses/generate.py \
+            $(printf -- '--engine %s ' inputs/engine-license-inputs-*/) \
+            $(printf -- '--cli %s ' inputs/cli-license-inputs-*/) \
+            --node-src node-src.tar.xz --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \
+            --out hasura-licenses.txt --inventory hasura-licenses-inventory.json
+
+      - name: Check hasura-licenses.txt
+        run: |
+          python3 scripts/bbb-licenses/test.py \
+            $(printf -- '--engine %s ' inputs/engine-license-inputs-*/) \
+            $(printf -- '--cli %s ' inputs/cli-license-inputs-*/) \
+            --node-src node-src.tar.xz --trees trees.json \
+            --text hasura-licenses.txt --inventory hasura-licenses-inventory.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hasura-licenses
+          path: hasura-licenses.txt
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hasura-licenses-inventory
+          path: hasura-licenses-inventory.json
+          retention-days: 14
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build, cli]
+    needs: [build, cli, licenses]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Configure required reviewers on this environment in the repository
@@ -270,17 +368,24 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
 
+      # The engine and CLI lines keep their order; the license file and the
+      # entrypoint come after them, one line each.
       - name: Checksums
         run: |
+          cp packaging/cli-migrations/v3/docker-entrypoint.sh dist/
           cd dist
           sha256sum hasura-graphql-engine-*-amd64 > SHA256SUMS
           sha256sum hasura-graphql-engine-*-arm64 >> SHA256SUMS
           sha256sum hasura-cli-linux-* >> SHA256SUMS
+          sha256sum hasura-licenses.txt >> SHA256SUMS
+          sha256sum docker-entrypoint.sh >> SHA256SUMS
           cat SHA256SUMS
 
       - name: Create release
@@ -290,5 +395,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$GITHUB_REF_NAME" \
-            --notes "Hasura GraphQL Engine CE ${GITHUB_REF_NAME%-bbb.*} built from source with BBB patches. Binaries for amd64 and arm64 are provided per distro: jammy (glibc 2.35, Ubuntu 22.04) and noble (glibc 2.39, Ubuntu 24.04). The release also includes a CLI with cli-ext and its Node.js runtime built from source. Verify downloads with SHA256SUMS." \
-            dist/hasura-graphql-engine-*-amd64 dist/hasura-graphql-engine-*-arm64 dist/hasura-cli-linux-amd64 dist/hasura-cli-linux-arm64 dist/SHA256SUMS dist/build-info-*.txt
+            --notes "Hasura GraphQL Engine CE ${GITHUB_REF_NAME%-bbb.*} built from source with BBB patches. Binaries for amd64 and arm64 are provided per distro: jammy (glibc 2.35, Ubuntu 22.04) and noble (glibc 2.39, Ubuntu 24.04). The release also includes a CLI with cli-ext and its Node.js runtime built from source, the licenses of the engine and CLI components (hasura-licenses.txt) and the migration entrypoint of the cli-migrations image (docker-entrypoint.sh). Verify downloads with SHA256SUMS." \
+            dist/hasura-graphql-engine-*-amd64 dist/hasura-graphql-engine-*-arm64 dist/hasura-cli-linux-amd64 dist/hasura-cli-linux-arm64 dist/hasura-licenses.txt dist/docker-entrypoint.sh dist/SHA256SUMS dist/build-info-*.txt
