@@ -484,11 +484,17 @@ CLI_DERIVED = re.compile(r"adapted from|copied from|taken from", re.IGNORECASE)
 CLI_SOURCE_REF = re.compile(r"github\.com|gitlab\.com|golang\.org|\bpackage\b|codebase")
 
 
+CLI_FROM_HOST = re.compile(r"^\s*//\s*from:?\s+https?://(gist\.github\.com|github\.com|gitlab\.com|bitbucket\.org"
+                           r"|codeberg\.org|sr\.ht)/", re.IGNORECASE)
+
+
 def cli_notice(lines, i):
     """Whether line i of a Go file marks third-party code: 'borrowed from', 'courtesy:', a license
     header phrase, or a copyright line not naming Hasura; 'adapted', 'copied' or 'taken from' only
     when that line or the next names a code source (a repository address, a package, a codebase)."""
     line = lines[i]
+    if CLI_FROM_HOST.search(line):  # "// from <address of a code host>": code copied from there
+        return True
     if not CLI_MARKER.search(line):
         return False
     if CLI_DERIVED.search(line) and not re.search(r"borrowed from|courtesy:|copyright", line, re.IGNORECASE):
