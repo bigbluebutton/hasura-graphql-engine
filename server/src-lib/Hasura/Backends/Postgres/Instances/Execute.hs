@@ -1,3 +1,5 @@
+-- Modified by the BigBlueButton project (https://github.com/bigbluebutton/hasura-graphql-engine):
+-- a subscription identical to one already validated skips its validation. See BBB-CHANGES.md.
 {-# LANGUAGE UndecidableInstances #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 
@@ -24,7 +26,7 @@ import Data.Tuple.Extra (both)
 import Database.PG.Query qualified as PG
 import Hasura.Authentication.User (UserInfo (..))
 import Hasura.Backends.Postgres.Connection.MonadTx
-import Hasura.Backends.Postgres.Execute.ConnectionTemplate (QueryContext (..), QueryOperationType (..))
+import Hasura.Backends.Postgres.Execute.ConnectionTemplate (PostgresResolvedConnectionTemplate, QueryContext (..), QueryOperationType (..))
 import Hasura.Backends.Postgres.Execute.Insert (convertToSQLTransaction, validateInsertInput, validateInsertRows)
 import Hasura.Backends.Postgres.Execute.Mutation qualified as PGE
 import Hasura.Backends.Postgres.Execute.Prepare
@@ -36,6 +38,7 @@ import Hasura.Backends.Postgres.Execute.Prepare
     withUserVars,
   )
 import Hasura.Backends.Postgres.Execute.Subscription qualified as PGL
+import Hasura.Backends.Postgres.Execute.SubscriptionValidationCache (ValidationKey, globalValidationCache, mkValidationKey, validateOnce)
 import Hasura.Backends.Postgres.Execute.Types
 import Hasura.Backends.Postgres.SQL.DML qualified as S
 import Hasura.Backends.Postgres.SQL.Types (qualifiedObjectToText)
@@ -512,24 +515,24 @@ pgDBLiveQuerySubscriptionPlan removeEmptySubscriptionResponses userInfo sourceNa
   cohortId <- newCohortId
 
   let pgExecCtxInfo = PGExecCtxInfo (Tx PG.ReadOnly Nothing) (GraphQLQuery resolvedConnectionTemplate)
-  cohortVariables <- liftEitherM $ liftIO $ runExceptT $ _pecRunTx (_pscExecCtx sourceConfig) pgExecCtxInfo do
+      cohortVariables =
+        mkCohortVariables
+          _qpiReferencedSessionVariables
+          (_uiSession userInfo)
+          (PGL.toValidatedVariables _qpiReusableVariableValues)
+          (PGL.toValidatedVariables $ toList _qpiSyntheticVariableValues)
+          mempty -- live query subscriptions don't use the streaming cursor variables
+      validationKey = subscriptionValidationKey sourceName resolvedConnectionTemplate multiplexedQueryWithQueryTags _qpiReusableVariableValues _qpiSyntheticVariableValues
+  liftEitherM $ liftIO $ validateOnce globalValidationCache validationKey $ runExceptT $ _pecRunTx (_pscExecCtx sourceConfig) pgExecCtxInfo do
     -- We need to ensure that the values provided for variables are correct according to Postgres.
     -- Without this check an invalid value for a variable for one instance of the subscription will
     -- take down the entire multiplexed query.
-    validatedQueryVars <- PGL.validateVariablesTx _qpiReusableVariableValues
-    validatedSyntheticVars <- PGL.validateVariablesTx $ toList _qpiSyntheticVariableValues
-    let cohortVariables =
-          mkCohortVariables
-            _qpiReferencedSessionVariables
-            (_uiSession userInfo)
-            validatedQueryVars
-            validatedSyntheticVars
-            mempty -- live query subscriptions don't use the streaming cursor variables
+    void $ PGL.validateVariablesTx _qpiReusableVariableValues
+    void $ PGL.validateVariablesTx $ toList _qpiSyntheticVariableValues
 
     -- Test the multiplexed query. Without this test if the query fails, the subscription will
     -- take down the entier multiplexed query affecting all subscribers.
     testMultiplexedQueryTx multiplexedQueryWithQueryTags cohortId cohortVariables
-    pure cohortVariables
 
   pure $ (SubscriptionQueryPlan parameterizedPlan sourceConfig cohortId resolvedConnectionTemplate cohortVariables namespace, modelInfo)
 
@@ -576,25 +579,28 @@ pgDBStreamingSubscriptionPlan removeEmptySubscriptionResponses userInfo sourceNa
   cohortId <- newCohortId
 
   let pgExecCtxInfo = PGExecCtxInfo (Tx PG.ReadOnly Nothing) (GraphQLQuery resolvedConnectionTemplate)
-  cohortVariables <- liftEitherM $ liftIO $ runExceptT $ _pecRunTx (_pscExecCtx sourceConfig) pgExecCtxInfo do
+      cohortVariables =
+        mkCohortVariables
+          _qpiReferencedSessionVariables
+          (_uiSession userInfo)
+          (PGL.toValidatedVariables _qpiReusableVariableValues)
+          (PGL.toValidatedVariables $ toList _qpiSyntheticVariableValues)
+          (PGL.toValidatedVariables $ getCursorVars unpreparedAST)
+      validationKey = subscriptionValidationKey sourceName resolvedConnectionTemplate multiplexedQueryWithQueryTags _qpiReusableVariableValues _qpiSyntheticVariableValues
+      runValidationTx = runExceptT . _pecRunTx (_pscExecCtx sourceConfig) pgExecCtxInfo
+  -- The position of the cursor differs per client, so its value is always checked and is not part of
+  -- what the cache remembers.
+  liftEitherM $ liftIO $ runValidationTx $ void $ PGL.validateVariablesTx $ getCursorVars unpreparedAST
+  liftEitherM $ liftIO $ validateOnce globalValidationCache validationKey $ runValidationTx do
     -- We need to ensure that the values provided for variables are correct according to Postgres.
     -- Without this check an invalid value for a variable for one instance of the subscription will
     -- take down the entire multiplexed query.
-    validatedQueryVars <- PGL.validateVariablesTx _qpiReusableVariableValues
-    validatedSyntheticVars <- PGL.validateVariablesTx $ toList _qpiSyntheticVariableValues
-    validatedCursorVars <- PGL.validateVariablesTx $ getCursorVars unpreparedAST
-    let cohortVariables =
-          mkCohortVariables
-            _qpiReferencedSessionVariables
-            (_uiSession userInfo)
-            validatedQueryVars
-            validatedSyntheticVars
-            validatedCursorVars
+    void $ PGL.validateVariablesTx _qpiReusableVariableValues
+    void $ PGL.validateVariablesTx $ toList _qpiSyntheticVariableValues
 
     -- Test the multiplexed query. Without this test if the query fails, the subscription will
     -- take down the entier multiplexed query affecting all subscribers.
     testMultiplexedQueryTx multiplexedQueryWithQueryTags cohortId cohortVariables
-    pure cohortVariables
 
   pure $ (SubscriptionQueryPlan parameterizedPlan sourceConfig cohortId resolvedConnectionTemplate cohortVariables (_rfaNamespace rootFieldAlias), modelInfo)
   where
@@ -605,6 +611,20 @@ pgDBStreamingSubscriptionPlan removeEmptySubscriptionResponses userInfo sourceNa
               colInfo = IR._sciColInfo cursorArg
            in HashMap.singleton (ciName colInfo) (IR._sciInitialValue cursorArg)
         _ -> mempty
+
+-- | What 'validateOnce' identifies the test of a multiplexed query by.
+subscriptionValidationKey ::
+  SourceName ->
+  Maybe PostgresResolvedConnectionTemplate ->
+  PGL.MultiplexedQuery ->
+  HashMap.HashMap G.Name (ColumnValue ('Postgres pgKind)) ->
+  Seq.Seq (ColumnValue ('Postgres pgKind)) ->
+  ValidationKey
+subscriptionValidationKey sourceName connectionTemplate (PGL.MultiplexedQuery query) queryVars syntheticVars =
+  mkValidationKey
+    $ [tshow sourceName, tshow connectionTemplate, PG.getQueryText query]
+    <> concat (sort [[G.unName name, PGL.variableText value] | (name, value) <- HashMap.toList queryVars])
+    <> map PGL.variableText (toList syntheticVars)
 
 -- | Test a multiplexed query in a transaction.
 testMultiplexedQueryTx ::
