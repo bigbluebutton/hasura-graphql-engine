@@ -388,6 +388,23 @@ always on.
   change. It uses the poll time buckets. `observeSubscriptionInitTime` is tested on its own; its
   call in `onStart` has no automated test, since no test here drives a websocket connection.
 
+## Validation of identical subscriptions
+
+- Before a subscription joins its poller, Hasura runs its query once and discards the result, so
+  that a query that fails does not take down everyone multiplexed with it. When many clients start
+  the same subscriptions (a meeting starting, or clients reconnecting) that run is repeated once
+  per client. `validateOnce` (`Hasura.Backends.Postgres.Execute.SubscriptionValidationCache`)
+  remembers which ones passed and skips them. Who arrives while the same one is running waits for
+  its result instead of running it too. Failures are never remembered.
+- An entry is identified by the source, the connection template, the SQL and the values sent by the
+  client with their types. The session variables are left out: they come from the authentication
+  hook, not from the client. A value of theirs that Postgres rejects, or a permission that raises an
+  error only for some of them, is found by the poller instead of before joining it. The
+  initial value of a streaming cursor is left out too, and is still checked for every client.
+- `HASURA_GRAPHQL_SUBSCRIPTION_VALIDATION_CACHE_TTL` is for how many seconds an entry is trusted
+  after its last use: 10800 (3 hours) by default, 0 disables the cache. `server/src-exec/Main.hs`
+  reads it once at start, before it clears the environment. The cache holds up to 20000 entries, each a digest.
+
 ## Benchmark of the subscription metrics
 
 `server/bench-subscription-metrics` (the `subscription-metrics` benchmark of the
@@ -557,5 +574,11 @@ Every file below carries a modification notice at the top, as required by Apache
   metrics" above).
 - `server/graphql-engine.cabal`: also raises the lower bound of `unordered-containers` to 0.2.21,
   the version that added `Data.HashSet.lookupElement`, which the operation name labels use.
+- `server/src-lib/Hasura/Backends/Postgres/Instances/Execute.hs` and
+  `server/src-lib/Hasura/Backends/Postgres/Execute/Subscription.hs`: skip the validation of a
+  subscription already validated (see "Validation of identical subscriptions" above), with
+  `server/src-lib/Hasura/Backends/Postgres/Execute/SubscriptionValidationCache.hs` and
+  `server/src-test/Hasura/Backends/Postgres/Execute/SubscriptionValidationCacheSpec.hs` (new files),
+  registered in `server/graphql-engine.cabal`.
 - `.github/workflows/hlint.yml` and `.github/workflows/lint.yml` (removed): upstream CI
   workflows that are not applicable to this fork.

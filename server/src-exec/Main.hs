@@ -2,6 +2,7 @@
 -- registers the Prometheus metrics to a metric store so that GET /v1/metrics
 -- can export them, with the configured number of operation names. See BBB-CHANGES.md.
 -- Reserved operation names are read once before the metrics store is created.
+-- The validation cache of the subscriptions reads its TTL before the environment is cleared.
 module Main
   ( main,
   )
@@ -29,6 +30,7 @@ import Hasura.App.State
   )
 import Hasura.Backends.Postgres.Connection.MonadTx
 import Hasura.Backends.Postgres.Connection.Settings
+import Hasura.Backends.Postgres.Execute.SubscriptionValidationCache (globalValidationCache)
 import Hasura.CpuDetect qualified as CpuDetect
 import Hasura.GC qualified as GC
 import Hasura.Logging (Hasura, LogLevel (..), defaultEnabledEngineLogTypes, unLogger)
@@ -57,6 +59,8 @@ main = maybeWithGhcDebug $ monitorHeartbeatMain $ do
   catch
     do
       env <- Env.getEnvironment
+      -- Reads its TTL from the environment variable cleared below
+      void $ evaluate globalValidationCache
       clearEnvironment
       args <- parseArgs env
       runApp env args

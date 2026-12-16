@@ -1,3 +1,5 @@
+-- Modified by the BigBlueButton project (https://github.com/bigbluebutton/hasura-graphql-engine):
+-- exports toValidatedVariables and variableText, used to skip repeated validations. See BBB-CHANGES.md.
 {-# LANGUAGE TemplateHaskell #-}
 
 -- | Postgres Execute subscription
@@ -15,6 +17,8 @@ module Hasura.Backends.Postgres.Execute.Subscription
     mkStreamingMultiplexedQuery,
     resolveMultiplexedValue,
     validateVariablesTx,
+    toValidatedVariables,
+    variableText,
     executeMultiplexedQuery,
     executeStreamingMultiplexedQuery,
     executeQuery,
@@ -104,7 +108,7 @@ validateVariablesTx variableValues = do
     let valSel = mkValidationSel $ toList variableValues
     PG.Discard () <- liftTx $ PG.rawQE dataExnErrHandler (PG.fromBuilder $ toSQL valSel) [] False
     pure ()
-  pure . ValidatedVariables $ fmap (txtEncodedVal . cvValue) variableValues
+  pure $ toValidatedVariables variableValues
   where
     mkExtr = flip S.Extractor Nothing . toTxtValue
     mkValidationSel vars =
@@ -112,6 +116,14 @@ validateVariablesTx variableValues = do
     -- Explicitly look for the class of errors raised when the format of a value
     -- provided for a type is incorrect.
     dataExnErrHandler = mkTxErrorHandler (has _PGDataException)
+
+-- | For values that 'validateVariablesTx' accepts.
+toValidatedVariables :: (Functor f) => f (ColumnValue ('Postgres pgKind)) -> ValidatedVariables f
+toValidatedVariables = ValidatedVariables . fmap (txtEncodedVal . cvValue)
+
+-- | The value with its type, as SQL.
+variableText :: ColumnValue ('Postgres pgKind) -> Text
+variableText = toSQLTxt . toTxtValue
 
 ----------------------------------------------------------------------------------------------------
 -- Multiplexed queries

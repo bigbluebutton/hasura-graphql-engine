@@ -591,6 +591,7 @@ library
                      , Hasura.Backends.Postgres.DDL.Table
                      , Hasura.Backends.Postgres.Execute.ConnectionTemplate
                      , Hasura.Backends.Postgres.Execute.Subscription
+                     , Hasura.Backends.Postgres.Execute.SubscriptionValidationCache
                      , Hasura.Backends.Postgres.Execute.Insert
                      , Hasura.Backends.Postgres.Execute.Mutation
                      , Hasura.Backends.Postgres.Execute.Prepare
@@ -1226,6 +1227,7 @@ test-suite graphql-engine-tests
     Hasura.Backends.Postgres.RQLGenerator.GenSelectArgsG
     Hasura.Backends.Postgres.RQLGenerator.GenSelectFromG
     Hasura.Backends.Postgres.RQLGenerator.GenTablePermG
+    Hasura.Backends.Postgres.Execute.SubscriptionValidationCacheSpec
     Hasura.Backends.Postgres.SQL.EDSL
     Hasura.Backends.Postgres.SQL.Select.RenameIdentifiersSpec
     Hasura.Backends.Postgres.SQL.SplitSQLSpec
