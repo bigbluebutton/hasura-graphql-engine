@@ -92,6 +92,7 @@ module Hasura.Server.Init.Arg.Command.Serve
     metricsSecretOption,
     metricsOperationNameLimitOption,
     metricsOperationNamesFileOption,
+    liveQueryTableNotifyMinIntervalOption,
 
     -- * Pretty Printer
     serveCmdFooter,
@@ -208,6 +209,7 @@ serveCommandParser =
     <*> parseMetricsSecret
     <*> parseMetricsOperationNameLimit
     <*> parseMetricsOperationNamesFile
+    <*> parseLiveQueryTableNotifyMinInterval
 
 --------------------------------------------------------------------------------
 -- Serve Options
@@ -1781,7 +1783,8 @@ serveCmdFooter =
         Config.optionPP remoteSchemaHealingIntervalOption,
         Config.optionPP metricsSecretOption,
         Config.optionPP metricsOperationNameLimitOption,
-        Config.optionPP metricsOperationNamesFileOption
+        Config.optionPP metricsOperationNamesFileOption,
+        Config.optionPP liveQueryTableNotifyMinIntervalOption
       ]
     eventEnvs = [Config.optionPP graphqlEventsHttpPoolSizeOption, Config.optionPP graphqlEventsFetchIntervalOption]
 
@@ -1819,6 +1822,24 @@ metricsOperationNameLimitOption =
     { Config._default = $$(refineTH @Positive @Int 500),
       Config._envVar = "HASURA_GRAPHQL_METRICS_OPERATION_NAME_LIMIT",
       Config._helpMessage = "Max number of distinct operation names that become values of the operation_name label of the metrics; any other name is labeled (other). Read at start (default: 500; minimum: 1). bbb-graphql-middleware has the same cap, prometheus_operation_name_limit: if you change this, you probably also want to change it, so that the counts by name stay comparable. The option has no maximum: the memory held until a restart and the time and size of a scrape grow in proportion to the names admitted (with 10,000 names a scrape took about 2 s on a release build, against the default Prometheus scrape timeout of 10 s)"
+    }
+
+parseLiveQueryTableNotifyMinInterval :: Opt.Parser (Maybe Subscription.Options.RefetchInterval)
+parseLiveQueryTableNotifyMinInterval =
+  Opt.optional
+    $ Opt.option
+      (Opt.eitherReader Env.fromEnv)
+      ( Opt.long "live-queries-table-notify-min-interval"
+          <> Opt.metavar (Config._envVar liveQueryTableNotifyMinIntervalOption)
+          <> Opt.help (Config._helpMessage liveQueryTableNotifyMinIntervalOption)
+      )
+
+liveQueryTableNotifyMinIntervalOption :: Config.Option ()
+liveQueryTableNotifyMinIntervalOption =
+  Config.Option
+    { Config._default = (),
+      Config._envVar = "HASURA_GRAPHQL_LIVE_QUERIES_TABLE_NOTIFY_MIN_INTERVAL",
+      Config._helpMessage = "Poll a live query as soon as a table it reads changes, instead of only every refetch interval, waiting at least this long (in milliseconds) between two polls. The database reports the changes with NOTIFY hasura_table_changed, '<schema>.<table>'. Unset, live queries only poll by interval"
     }
 
 parseMetricsOperationNamesFile :: Opt.Parser (Maybe Text)

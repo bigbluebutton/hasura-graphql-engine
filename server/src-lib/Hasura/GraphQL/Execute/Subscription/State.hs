@@ -50,6 +50,7 @@ import Hasura.GraphQL.Execute.Subscription.Plan
 import Hasura.GraphQL.Execute.Subscription.Poll
 import Hasura.GraphQL.Execute.Subscription.Poll.Common (PollerResponseState (PRSError, PRSSuccess))
 import Hasura.GraphQL.Execute.Subscription.TMap qualified as TMap
+import Hasura.GraphQL.Execute.Subscription.TableNotify
 import Hasura.GraphQL.ParameterizedQueryHash (ParameterizedQueryHash)
 import Hasura.GraphQL.Transport.Backend
 import Hasura.GraphQL.Transport.HTTP.Protocol (OperationName)
@@ -90,21 +91,24 @@ data SubscriptionsState = SubscriptionsState
     _ssStreamQueryMap :: PollerMap (STM.TVar CursorVariableValues),
     -- | A hook function which is run after each fetch cycle
     _ssPostPollHook :: SubscriptionPostPollHook,
-    _ssAsyncActions :: AsyncActionSubscriptionState
+    _ssAsyncActions :: AsyncActionSubscriptionState,
+    -- | Early polls of live queries on table changes, when enabled
+    _ssTableNotify :: Maybe TableNotify
   }
 
-initSubscriptionsState :: SubscriptionPostPollHook -> IO SubscriptionsState
-initSubscriptionsState pollHook =
+initSubscriptionsState :: Maybe TableNotify -> SubscriptionPostPollHook -> IO SubscriptionsState
+initSubscriptionsState tableNotify pollHook =
   STM.atomically
     $ SubscriptionsState
     <$> STMMap.new
     <*> STMMap.new
     <*> pure pollHook
     <*> TMap.new
+    <*> pure tableNotify
 
 -- | For dev debugging, output subject to change.
 dumpSubscriptionsState :: Bool -> LiveQueriesOptions -> StreamQueriesOptions -> SubscriptionsState -> IO J.Value
-dumpSubscriptionsState extended liveQOpts streamQOpts (SubscriptionsState lqMap streamMap _ _) = do
+dumpSubscriptionsState extended liveQOpts streamQOpts (SubscriptionsState lqMap streamMap _ _ _) = do
   lqMapJ <- dumpPollerMap extended lqMap
   streamMapJ <- dumpPollerMap extended streamMap
   return
@@ -186,6 +190,12 @@ leaveOperationName maybeOperationName operationNamesMap =
     Just _ -> TMap.adjust (\v -> v - 1) maybeOperationName operationNamesMap $> False
     Nothing -> pure False
 
+-- | Whether any subscriber of the poller has not been sent a result yet.
+hasNewSubscribers :: Poller streamCursorVars -> STM.STM Bool
+hasNewSubscribers poller = do
+  cohorts <- TMap.getMap (_pCohorts poller)
+  not . and <$> traverse (TMap.null . _cNewSubscribers) cohorts
+
 -- | Counts a poller in or out of the pollers serving an operation.
 countPollerOfOperation :: PrometheusMetrics -> SubscriptionKindLabel -> Maybe OperationName -> (GaugeVector.GaugeVector SubscriptionLabel -> SubscriptionLabel -> IO ()) -> IO ()
 countPollerOfOperation prometheusMetrics kind maybeOperationName change =
@@ -259,7 +269,14 @@ addLiveQuery
       registerPollerByOperation prometheusMetrics (unPollerId pollerId)
       previousPollStart <- newIORef Nothing
       threadRef <- forkImmortal ("pollLiveQuery." <> show pollerId) logger
-        $ forever
+        $ withTableNotify
+          logger
+          tableNotify
+          source
+          (unPollerId pollerId)
+          (tableChangeSource @b sourceConfig query resolvedConnectionTemplate)
+          (hasNewSubscribers poller)
+        $ \waitForNextPoll -> forever
         $ do
           observePollStart prometheusMetrics liveQuerySubscriptionLabel previousPollStart
           (lqOpts, _) <- getSubscriptionOptions
@@ -282,7 +299,7 @@ addLiveQuery
             logger
             modelInfo
             modelInfoLogStatus
-          sleep $ unrefine $ unRefetchInterval refetchInterval
+          waitForNextPoll $ unrefine $ unRefetchInterval refetchInterval
       let !pState = PollerIOState threadRef pollerId
       $assertNFHere pState -- so we don't write thunks to mutable vars
       STM.atomically $ STM.putTMVar (_pIOState poller) pState
@@ -297,7 +314,7 @@ addLiveQuery
 
     pure $ SubscriberDetails handlerId cohortKey subscriberId
     where
-      SubscriptionsState lqMap _ postPollHook _ = subscriptionState
+      SubscriptionsState lqMap _ postPollHook _ tableNotify = subscriptionState
       SubscriptionQueryPlan (ParameterizedSubscriptionQueryPlan role query) sourceConfig cohortId resolvedConnectionTemplate cohortKey _ = plan
 
       handlerId = BackendPollerKey $ AB.mkAnyBackend @b $ PollerKey source role (toTxt query) resolvedConnectionTemplate parameterizedQueryHash
@@ -427,7 +444,7 @@ addStreamSubscriptionQuery
 
     pure $ SubscriberDetails handlerId cohortKey subscriberId
     where
-      SubscriptionsState _ streamQueryMap postPollHook _ = subscriptionState
+      SubscriptionsState _ streamQueryMap postPollHook _ _ = subscriptionState
       SubscriptionQueryPlan (ParameterizedSubscriptionQueryPlan role query) sourceConfig cohortId resolvedConnectionTemplate cohortKey _ = plan
 
       handlerId = BackendPollerKey $ AB.mkAnyBackend @b $ PollerKey source role (toTxt query) resolvedConnectionTemplate parameterizedQueryHash

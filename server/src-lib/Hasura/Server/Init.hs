@@ -268,6 +268,7 @@ mkServeOptions sor@ServeOptionsRaw {..} = do
           )
   soMetricsOperationNameLimit <- withOptionDefault rsoMetricsOperationNameLimit metricsOperationNameLimitOption
   soMetricsOperationNamesFile <- withOption rsoMetricsOperationNamesFile metricsOperationNamesFileOption
+  soLiveQueryTableNotifyMinInterval <- withOption rsoLiveQueryTableNotifyMinInterval liveQueryTableNotifyMinIntervalOption
   pure ServeOptions {..}
 
 -- | Fetch Postgres 'Query.ConnParams' components from the environment

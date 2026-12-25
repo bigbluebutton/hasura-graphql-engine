@@ -60,6 +60,25 @@ The fork and every modification listed here are distributed under the same
   release `v2.50.7-bbb.5`. See `scripts/bbb-licenses/README.md`.
 - `BBB-CHANGES.md` (this file) and a fork notice at the top of `README.md`.
 
+## Early polls of live queries on table changes (prototype)
+
+With `HASURA_GRAPHQL_LIVE_QUERIES_TABLE_NOTIFY_MIN_INTERVAL` (milliseconds) set, a live query is
+polled as soon as a table it reads changes, instead of only every refetch interval, with at
+least that time between two polls. Unset (the default), nothing changes.
+
+- The database reports the changes with `NOTIFY hasura_table_changed, '<schema>.<table>'`.
+  BigBlueButton does it with triggers created in its `bbb_schema.sql`.
+- The engine finds the tables of each query by itself, through views, relationships and
+  permissions, from the locks Postgres takes to run it. Tables read only inside a function
+  are not found.
+- The refetch interval still applies, so a lost notification delays a result by one interval
+  at most, and queries that depend on the current time keep working.
+- With the option set, a new subscriber of an existing poller does not wait for the interval.
+- Each source holds one connection of its pool to listen. Streaming subscriptions are not
+  covered.
+
+The implementation is `Hasura.GraphQL.Execute.Subscription.TableNotify`.
+
 ## Prometheus metrics endpoint (phase 1)
 
 The community edition code already updates a full set of Prometheus metric references

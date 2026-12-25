@@ -119,6 +119,7 @@ serveOptions =
       soMetricsSecret = Nothing,
       soMetricsOperationNameLimit = Init._default Init.metricsOperationNameLimitOption,
       soMetricsOperationNamesFile = Nothing,
+      soLiveQueryTableNotifyMinInterval = Nothing,
       soLogMaskedVariables = Set.empty,
       soRelayMode = Init.RelayModeEnabled,
       soRemoteSchemaHealingInterval = Init._default Init.remoteSchemaHealingIntervalOption

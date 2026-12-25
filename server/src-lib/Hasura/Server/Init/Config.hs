@@ -371,7 +371,8 @@ data ServeOptionsRaw impl = ServeOptionsRaw
     rsoRemoteSchemaHealingInterval :: Maybe OptionalInterval,
     rsoMetricsSecret :: Maybe MetricsSecret,
     rsoMetricsOperationNameLimit :: Maybe (Refined Positive Int),
-    rsoMetricsOperationNamesFile :: Maybe Text
+    rsoMetricsOperationNamesFile :: Maybe Text,
+    rsoLiveQueryTableNotifyMinInterval :: Maybe Subscription.Options.RefetchInterval
   }
 
 deriving stock instance (Show (Logging.EngineLogType impl)) => Show (ServeOptionsRaw impl)
@@ -736,7 +737,9 @@ data ServeOptions impl = ServeOptions
     soRemoteSchemaHealingInterval :: OptionalInterval,
     soMetricsSecret :: Maybe Auth.AdminSecretHash,
     soMetricsOperationNameLimit :: Refined Positive Int,
-    soMetricsOperationNamesFile :: Maybe Text
+    soMetricsOperationNamesFile :: Maybe Text,
+    -- | Poll live queries early on table changes, at most this often; see "Hasura.GraphQL.Execute.Subscription.TableNotify"
+    soLiveQueryTableNotifyMinInterval :: Maybe Subscription.Options.RefetchInterval
   }
 
 -- | 'ResponseInternalErrorsConfig' represents the encoding of the

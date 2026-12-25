@@ -1,3 +1,5 @@
+-- Modified by the BigBlueButton project (https://github.com/bigbluebutton/hasura-graphql-engine): finds the tables a live query reads. See BBB-CHANGES.md.
+{-# LANGUAGE QuasiQuotes #-}
 {-# LANGUAGE TemplateHaskell #-}
 
 -- | Postgres Execute subscription
@@ -16,6 +18,7 @@ module Hasura.Backends.Postgres.Execute.Subscription
     resolveMultiplexedValue,
     validateVariablesTx,
     executeMultiplexedQuery,
+    multiplexedQueryTables,
     executeStreamingMultiplexedQuery,
     executeQuery,
     SubscriptionType (..),
@@ -526,6 +529,30 @@ executeMultiplexedQuery ::
   m [(CohortId, B.ByteString)]
 executeMultiplexedQuery (MultiplexedQuery query) cohorts =
   executeQuery query cohorts
+
+-- | The tables (@schema.name@) a multiplexed query reads, through any view, relationship
+-- or permission. Postgres locks every relation of a query until the transaction ends, so
+-- they are the ones locked after running it. It runs for no cohorts, which costs little
+-- more than planning it. Tables read only inside a function are not found.
+multiplexedQueryTables :: (MonadTx m) => MultiplexedQuery -> m [Text]
+multiplexedQueryTables query = do
+  _ <- executeMultiplexedQuery query []
+  liftTx
+    $ map runIdentity
+    <$> PG.withQE
+      defaultTxErrorHandler
+      [PG.sql|
+        SELECT DISTINCT n.nspname || '.' || c.relname
+        FROM pg_catalog.pg_locks l
+        JOIN pg_catalog.pg_class c ON c.oid = l.relation
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE l.locktype = 'relation'
+          AND l.pid = pg_catalog.pg_backend_pid()
+          AND c.relkind IN ('r', 'p')
+          AND n.nspname <> 'pg_catalog'
+      |]
+      ()
+      True
 
 executeStreamingMultiplexedQuery ::
   (MonadTx m) =>

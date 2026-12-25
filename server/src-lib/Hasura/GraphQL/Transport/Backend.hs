@@ -14,6 +14,7 @@ import Hasura.CredentialCache
 import Hasura.EncJSON
 import Hasura.GraphQL.Execute.Backend
 import Hasura.GraphQL.Execute.Subscription.Plan
+import Hasura.GraphQL.Execute.Subscription.TableNotify (TableChangeSource)
 import Hasura.GraphQL.Logging (ExecutionStats, MonadExecutionLog, MonadQueryLog)
 import Hasura.GraphQL.Namespace (RootFieldAlias)
 import Hasura.GraphQL.Transport.HTTP.Protocol
@@ -95,3 +96,12 @@ class (BackendExecute b) => BackendTransport (b :: BackendType) where
     Maybe (CredentialCache AgentLicenseKey) ->
     DBStepInfo b ->
     m EncJSON
+
+  -- | How to know that the tables a live query reads have changed, for the backends
+  -- that support it.
+  tableChangeSource ::
+    SourceConfig b ->
+    MultiplexedQuery b ->
+    ResolvedConnectionTemplate b ->
+    Maybe TableChangeSource
+  tableChangeSource _ _ _ = Nothing
