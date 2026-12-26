@@ -268,6 +268,8 @@ pollStreamingQuery ::
   ParameterizedQueryHash ->
   MultiplexedQuery b ->
   CohortMap 'Streaming ->
+  -- | the cohorts to poll, besides those with new subscribers
+  (CohortVariables -> Bool) ->
   G.Name ->
   SubscriptionPostPollHook ->
   Maybe (IO ()) -> -- Optional IO action to make this function (pollStreamingQuery) testable
@@ -280,7 +282,7 @@ pollStreamingQuery ::
   [ModelInfoPart] ->
   IO ModelInfoLogState ->
   IO ()
-pollStreamingQuery pollerId pollerResponseState streamingQueryOpts (sourceName, sourceConfig) roleName parameterizedQueryHash query cohortMap rootFieldName postPollHook testActionMaybe prometheusMetrics _granularPrometheusMetricsState operationNames' resolvedConnectionTemplate modifier logger modelInfoList modelInfoLogStatus = do
+pollStreamingQuery pollerId pollerResponseState streamingQueryOpts (sourceName, sourceConfig) roleName parameterizedQueryHash query cohortMap isCohortDue rootFieldName postPollHook testActionMaybe prometheusMetrics _granularPrometheusMetricsState operationNames' resolvedConnectionTemplate modifier logger modelInfoList modelInfoLogStatus = do
   operationNames <- STM.atomically $ TMap.getMap operationNames'
   resultBytes <- newIORef (0, 0)
   (totalTime, (snapshotTime, (batchesDetails, processedCohorts, maybeErrors))) <- withElapsedTime $ do
@@ -289,7 +291,10 @@ pollStreamingQuery pollerId pollerResponseState streamingQueryOpts (sourceName, 
     (snapshotTime, cohortBatches) <- withElapsedTime $ do
       -- get a snapshot of all the cohorts
       -- this need not be done in a transaction
-      cohorts <- STM.atomically $ TMap.toList cohortMap
+      cohorts <-
+        STM.atomically
+          $ TMap.toList cohortMap
+          >>= filterM (\(cohortKey, cohort) -> if isCohortDue cohortKey then pure True else not <$> TMap.null (C._cNewSubscribers cohort))
       cohortSnapshots <- mapM (STM.atomically . getCohortSnapshot) cohorts
       -- cohorts are broken down into batches specified by the batch size
       let cohortBatches = chunksOf (unrefine (unBatchSize batchSize)) cohortSnapshots

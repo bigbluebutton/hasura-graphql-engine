@@ -19,6 +19,7 @@ module Hasura.Backends.Postgres.Execute.Subscription
     validateVariablesTx,
     executeMultiplexedQuery,
     multiplexedQueryReads,
+    timeMatters,
     executeStreamingMultiplexedQuery,
     executeQuery,
     SubscriptionType (..),
@@ -532,15 +533,15 @@ executeMultiplexedQuery (MultiplexedQuery query) cohorts =
   executeQuery query cohorts
 
 -- | The tables (@schema.name@) a multiplexed query reads, through any view, relationship
--- or permission, and whether its result changes only when they are reported as changed:
--- they all have the trigger and the query does not depend on the current time.
+-- or permission, and whether there is something new to send only when they are reported as
+-- changed: they all have the trigger and the current time alone does not matter.
 --
 -- Postgres locks every relation of a query to plan it and holds the locks until the
 -- transaction ends, so the tables are the ones locked after planning it. The plan also
 -- tells if the time matters, without the view columns the query does not use. What
 -- happens inside a function is not seen.
-multiplexedQueryReads :: (MonadTx m) => MultiplexedQuery -> m ([Text], Bool)
-multiplexedQueryReads (MultiplexedQuery query) = do
+multiplexedQueryReads :: (MonadTx m) => SubscriptionType -> MultiplexedQuery -> m ([Text], Bool)
+multiplexedQueryReads subscriptionType (MultiplexedQuery query) = do
   planLines :: [Identity Text] <- executeQuery (PG.fromText $ "EXPLAIN (VERBOSE, COSTS OFF) " <> PG.getQueryText query) []
   tables :: [(Text, Bool)] <-
     liftTx
@@ -566,10 +567,26 @@ multiplexedQueryReads (MultiplexedQuery query) = do
         |]
         ()
         True
-  let dependsOnTime = or [word `T.isInfixOf` line | Identity line <- planLines, word <- timeWords]
-  pure (map fst tables, all snd tables && not dependsOnTime)
+  pure (map fst tables, all snd tables && not (timeMatters subscriptionType $ map runIdentity planLines))
+
+-- | Whether the result of a query with this plan may bring something new as time passes.
+--
+-- A stream only sends rows, never that they are gone. So time does not matter to it when it can
+-- only remove rows, as with the filter @"expiresAt" >= now()@. The same comparison may add rows
+-- under a negated subquery or a condition, or if it is a value instead of a filter.
+timeMatters :: SubscriptionType -> [Text] -> Bool
+timeMatters subscriptionType planLines =
+  any usesTime planLines && case subscriptionType of
+    LiveQuery -> True
+    Streaming -> any (usesTime . withoutExpirations) planLines || any mayAddRows planLines
   where
-    timeWords = ["now()", "_timestamp()", "timeofday()", "CURRENT_TIME", "CURRENT_DATE", "LOCALTIME"]
+    usesTime = containsAny ["now()", "_timestamp()", "timeofday()", "CURRENT_TIME", "CURRENT_DATE", "LOCALTIME"]
+    mayAddRows = containsAny ["Anti Join", "NOT (", "CASE "]
+    containsAny texts line = any (`T.isInfixOf` line) texts
+    withoutExpirations line
+      | containsAny ["Filter: ", "Cond: "] line = foldr (`T.replace` "") line expirations
+      | otherwise = line
+    expirations = [operator <> time | operator <- [" > ", " >= "], time <- ["now())", "CURRENT_TIMESTAMP)"]]
 
 executeStreamingMultiplexedQuery ::
   (MonadTx m) =>

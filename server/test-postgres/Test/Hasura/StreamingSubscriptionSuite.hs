@@ -201,6 +201,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
           paramQueryHash
           (MultiplexedQuery multiplexedQuery)
           cohortMap
+          (const True)
           [G.name|randomRootField|]
           (const $ pure ())
           testSyncAction
@@ -363,7 +364,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
 
     describe "Adding two subscribers concurrently" $ do
       subscriptionState <- do
-        runIO $ initSubscriptionsState (const (pure ()))
+        runIO $ initSubscriptionsState Nothing (const (pure ()))
 
       let requestId1 = RequestId "request-id1"
           requestId2 = RequestId "request-id2"
@@ -443,7 +444,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
 
     describe "Removing subscribers of one operation name spread over two cohorts" $ do
       subscriptionState <- do
-        runIO $ initSubscriptionsState (const (pure ()))
+        runIO $ initSubscriptionsState Nothing (const (pure ()))
 
       dummyWSId <- runIO $ WS.mkUnsafeWSId <$> UUID.nextRandom
       (cohortIdA, cohortIdB) <- runIO $ (,) <$> newCohortId <*> newCohortId
@@ -523,7 +524,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
         isNothing <$> pollerOf `shouldReturn` True
 
     describe "Poll metrics of one operation name spread over two cohorts, after one subscriber is removed" $ do
-      subscriptionState <- runIO $ initSubscriptionsState (const (pure ()))
+      subscriptionState <- runIO $ initSubscriptionsState Nothing (const (pure ()))
       dummyWSId <- runIO $ WS.mkUnsafeWSId <$> UUID.nextRandom
       (cohortIdA, cohortIdB) <- runIO $ (,) <$> newCohortId <*> newCohortId
       let operationName = Just $ OperationName [G.name|NumbersStream|]
@@ -568,6 +569,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
               paramQueryHash
               (MultiplexedQuery multiplexedQuery)
               pollerCohorts
+              (const True)
               [G.name|numbers_stream|]
               (const $ pure ())
               Nothing
@@ -599,7 +601,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
     describe "A subscriber added during a poll in which its cohort's key advances" $ do
       -- The poll runs here, while the spec is built and the "numbers" table still exists, so
       -- the cursor really advances (a poll inside an "it" runs after the teardown).
-      subscriptionState <- runIO $ initSubscriptionsState (const (pure ()))
+      subscriptionState <- runIO $ initSubscriptionsState Nothing (const (pure ()))
       promMetrics <- runIO makeDummyPrometheusMetrics
       dummyWSId <- runIO $ WS.mkUnsafeWSId <$> UUID.nextRandom
       (cohortIdA, cohortIdB) <- runIO $ (,) <$> newCohortId <*> newCohortId
@@ -669,6 +671,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
           paramQueryHash
           (MultiplexedQuery multiplexedQuery)
           (_pCohorts poller)
+          (const True)
           [G.name|numbers_stream|]
           (const $ pure ())
           (Just $ addSubscriber "b" (RequestId "request-id-b") (queryPlanFor cohortIdB keyOfA) >>= MVar.putMVar subscriberB)
@@ -707,7 +710,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
 
     describe "Double removal changes nothing, and removing the last subscriber with no thread installed counts everything down" $ do
       activeBeforeAndAfter <- runIO do
-        subscriptionState <- initSubscriptionsState (const (pure ()))
+        subscriptionState <- initSubscriptionsState Nothing (const (pure ()))
         promMetrics <- makeDummyPrometheusMetrics
         serverMetrics <- createServerMetrics =<< newStore
         wsId <- WS.mkUnsafeWSId <$> UUID.nextRandom
@@ -789,7 +792,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
           -- not stopped.
           newOpScenarioWith :: SubscriptionsOptions -> Bool -> IO OpScenario
           newOpScenarioWith subOptions stopThread = do
-            subscriptionState <- initSubscriptionsState (const (pure ()))
+            subscriptionState <- initSubscriptionsState Nothing (const (pure ()))
             promMetrics <- makeDummyPrometheusMetrics
             wsId <- WS.mkUnsafeWSId <$> UUID.nextRandom
             received <- newIORef ([] :: [(Text, Int)])
@@ -847,6 +850,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
                     paramQueryHash
                     (MultiplexedQuery multiplexedQuery)
                     (_pCohorts poller)
+                    (const True)
                     [G.name|numbers_stream|]
                     (\details -> atomicModifyIORef' pollDetails (\ds -> (ds <> [details], ())))
                     duringPoll
@@ -1057,7 +1061,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
         -- and one poll run here. They are added with other metrics than the poll, so that the
         -- first poll of the poller's own thread, before it is stopped, is not counted.
         (polls, cohorts, served, activeCohorts, intervals) <- runIO do
-          subscriptionState <- initSubscriptionsState (const (pure ()))
+          subscriptionState <- initSubscriptionsState Nothing (const (pure ()))
           promMetrics <- makeDummyPrometheusMetrics
           wsId <- WS.mkUnsafeWSId <$> UUID.nextRandom
           cohortId <- newCohortId
@@ -1114,6 +1118,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
                   paramQueryHash
                   (MultiplexedQuery liveQuery)
                   (_pCohorts poller)
+                  (const True)
                   (const $ pure ())
                   promMetrics
                   (pure GranularMetricsOff)
@@ -1171,7 +1176,7 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
       -- pollers' own threads, before they are stopped, is not counted.
       (failedBatches, dbTimeCounts, pollCounts) <- runIO do
         let timeoutSrcConfig = srcConfig {_pscExecCtx = mkPGExecCtx PG.ReadCommitted timeoutPool NeverResizePool}
-        subscriptionState <- initSubscriptionsState (const (pure ()))
+        subscriptionState <- initSubscriptionsState Nothing (const (pure ()))
         promMetrics <- makeDummyPrometheusMetrics
         wsId <- WS.mkUnsafeWSId <$> UUID.nextRandom
         (streamCohortId, liveCohortId) <- (,) <$> newCohortId <*> newCohortId
@@ -1205,8 +1210,8 @@ streamingSubscriptionPollingSpec srcConfig timeoutPool = do
         Async.withAsync (holdConnection held) \holder -> do
           Async.link holder
           MVar.takeMVar held
-          pollStreamingQuery @('Postgres 'Vanilla) pollerId (_pPollerState streamPoller) options (SNDefault, timeoutSrcConfig) (mkRoleNameE "user") paramQueryHash (MultiplexedQuery multiplexedQuery) (_pCohorts streamPoller) [G.name|numbers_stream|] keepPoll Nothing promMetrics (pure GranularMetricsOff) (_pOperationNamesMap streamPoller) Nothing Nothing quietLogger [] (pure ModelInfoLogOff)
-          pollLiveQuery @('Postgres 'Vanilla) pollerId (_pPollerState livePoller) options (SNDefault, timeoutSrcConfig) (mkRoleNameE "user") paramQueryHash (MultiplexedQuery liveQuery) (_pCohorts livePoller) keepPoll promMetrics (pure GranularMetricsOff) (_pOperationNamesMap livePoller) Nothing Nothing quietLogger [] (pure ModelInfoLogOff)
+          pollStreamingQuery @('Postgres 'Vanilla) pollerId (_pPollerState streamPoller) options (SNDefault, timeoutSrcConfig) (mkRoleNameE "user") paramQueryHash (MultiplexedQuery multiplexedQuery) (_pCohorts streamPoller) (const True) [G.name|numbers_stream|] keepPoll Nothing promMetrics (pure GranularMetricsOff) (_pOperationNamesMap streamPoller) Nothing Nothing quietLogger [] (pure ModelInfoLogOff)
+          pollLiveQuery @('Postgres 'Vanilla) pollerId (_pPollerState livePoller) options (SNDefault, timeoutSrcConfig) (mkRoleNameE "user") paramQueryHash (MultiplexedQuery liveQuery) (_pCohorts livePoller) (const True) keepPoll promMetrics (pure GranularMetricsOff) (_pOperationNamesMap livePoller) Nothing Nothing quietLogger [] (pure ModelInfoLogOff)
           Async.wait holder
         PG.destroyPGPool timeoutPool
         let SubscriptionMetrics {..} = pmSubscriptionMetrics promMetrics

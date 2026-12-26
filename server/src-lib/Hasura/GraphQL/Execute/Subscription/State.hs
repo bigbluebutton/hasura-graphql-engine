@@ -34,9 +34,11 @@ import Control.Concurrent.Extended (forkImmortal)
 import Control.Concurrent.STM qualified as STM
 import Control.Exception (mask_)
 import Control.Immortal qualified as Immortal
+import Control.Lens (view)
 import Data.Aeson.Extended qualified as J
 import Data.Aeson.Ordered qualified as JO
 import Data.HashMap.Strict qualified as HashMap
+import Data.HashSet qualified as Set
 import Data.IORef (newIORef)
 import Data.Monoid (Endo)
 import Data.String
@@ -60,6 +62,7 @@ import Hasura.Prelude
 import Hasura.RQL.IR.ModelInformation
 import Hasura.RQL.Types.Action
 import Hasura.RQL.Types.Common (SourceName)
+import Hasura.RQL.Types.Subscription (SubscriptionType (..))
 import Hasura.SQL.AnyBackend qualified as AB
 import Hasura.Server.Metrics (ServerMetrics (..))
 import Hasura.Server.Prometheus
@@ -190,11 +193,16 @@ leaveOperationName maybeOperationName operationNamesMap =
     Just _ -> TMap.adjust (\v -> v - 1) maybeOperationName operationNamesMap $> False
     Nothing -> pure False
 
--- | Whether any subscriber of the poller has not been sent a result yet.
-hasNewSubscribers :: Poller streamCursorVars -> STM.STM Bool
-hasNewSubscribers poller = do
-  cohorts <- TMap.getMap (_pCohorts poller)
-  not . and <$> traverse (TMap.null . _cNewSubscribers) cohorts
+pollerCohorts :: Poller streamCursorVars -> PollerCohorts
+pollerCohorts poller =
+  PollerCohorts
+    { pcSessionVariables = map (view cvSessionVariables) . HashMap.keys <$> TMap.getMap (_pCohorts poller),
+      -- the new subscribers have not been sent a result yet
+      pcIsAnyPending = do
+        cohorts <- TMap.getMap (_pCohorts poller)
+        not . and <$> traverse (TMap.null . _cNewSubscribers) cohorts,
+      pcLastPollFailed = (== PRSError) <$> STM.readTVar (_pPollerState poller)
+    }
 
 -- | Counts a poller in or out of the pollers serving an operation.
 countPollerOfOperation :: PrometheusMetrics -> SubscriptionKindLabel -> Maybe OperationName -> (GaugeVector.GaugeVector SubscriptionLabel -> SubscriptionLabel -> IO ()) -> IO ()
@@ -274,10 +282,9 @@ addLiveQuery
           tableNotify
           source
           (unPollerId pollerId)
-          (tableChangeSource @b sourceConfig query resolvedConnectionTemplate)
-          (hasNewSubscribers poller)
-        $ \waitForNextPoll -> forever
-        $ do
+          (tableChangeSource @b LiveQuery sourceConfig query resolvedConnectionTemplate)
+          (pollerCohorts poller)
+        $ \isCohortDue -> do
           observePollStart prometheusMetrics liveQuerySubscriptionLabel previousPollStart
           (lqOpts, _) <- getSubscriptionOptions
           let SubscriptionsOptions _ refetchInterval = lqOpts
@@ -290,6 +297,7 @@ addLiveQuery
             parameterizedQueryHash
             query
             (_pCohorts poller)
+            (isCohortDue . view cvSessionVariables)
             postPollHook
             prometheusMetrics
             granularPrometheusMetricsState
@@ -299,7 +307,7 @@ addLiveQuery
             logger
             modelInfo
             modelInfoLogStatus
-          waitForNextPoll $ unrefine $ unRefetchInterval refetchInterval
+          pure $ unrefine $ unRefetchInterval refetchInterval
       let !pState = PollerIOState threadRef pollerId
       $assertNFHere pState -- so we don't write thunks to mutable vars
       STM.atomically $ STM.putTMVar (_pIOState poller) pState
@@ -401,7 +409,8 @@ addStreamSubscriptionQuery
     for_ handlerM $ \handler -> do
       registerPollerByOperation prometheusMetrics (unPollerId pollerId)
       previousPollStart <- newIORef Nothing
-      cursorAdvanced <- STM.newTVarIO False
+      -- The cohorts that have just received rows. There may be more, already reported as changes.
+      advancedCohorts <- STM.newTVarIO mempty
       let getCohortKeys = STM.atomically $ HashMap.keysSet <$> TMap.getMap (_pCohorts handler)
       threadRef <- forkImmortal ("pollStreamingQuery." <> show (unPollerId pollerId)) logger
         $ withTableNotify
@@ -409,11 +418,11 @@ addStreamSubscriptionQuery
           tableNotify
           source
           (unPollerId pollerId)
-          (tableChangeSource @b sourceConfig query resolvedConnectionTemplate)
-          ((||) <$> STM.readTVar cursorAdvanced <*> hasNewSubscribers handler)
-        $ \waitForNextPoll -> forever
-        $ do
+          (tableChangeSource @b Streaming sourceConfig query resolvedConnectionTemplate)
+          (pollerCohorts handler) {pcIsAnyPending = (||) <$> (not . Set.null <$> STM.readTVar advancedCohorts) <*> pcIsAnyPending (pollerCohorts handler)}
+        $ \isCohortDue -> do
           previousCohortKeys <- getCohortKeys
+          advanced <- STM.readTVarIO advancedCohorts
           observePollStart prometheusMetrics streamingSubscriptionLabel previousPollStart
           (_, streamQOpts) <- getSubscriptionOptions
           let SubscriptionsOptions _ refetchInterval = streamQOpts
@@ -426,6 +435,7 @@ addStreamSubscriptionQuery
             parameterizedQueryHash
             query
             (_pCohorts handler)
+            (\key -> isCohortDue (view cvSessionVariables key) || Set.member key advanced)
             rootFieldName
             postPollHook
             Nothing
@@ -437,12 +447,11 @@ addStreamSubscriptionQuery
             logger
             modelInfo
             modelInfoLogStatus
-          -- The cohort keys have the cursors. After a batch of rows there may be more, which were
-          -- already reported as changes.
           when (isJust tableNotify) $ do
+            -- the cohort keys have the cursors
             cohortKeys <- getCohortKeys
-            STM.atomically $ STM.writeTVar cursorAdvanced $ cohortKeys /= previousCohortKeys
-          waitForNextPoll $ unrefine $ unRefetchInterval refetchInterval
+            STM.atomically $ STM.writeTVar advancedCohorts $ cohortKeys `Set.difference` previousCohortKeys
+          pure $ unrefine $ unRefetchInterval refetchInterval
       let !pState = PollerIOState threadRef pollerId
       $assertNFHere pState -- so we don't write thunks to mutable vars
       STM.atomically $ STM.putTMVar (_pIOState handler) pState

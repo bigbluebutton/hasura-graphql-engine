@@ -22,6 +22,7 @@ import Hasura.Logging qualified as L
 import Hasura.Prelude
 import Hasura.RQL.Types.Backend
 import Hasura.RQL.Types.BackendType
+import Hasura.RQL.Types.Subscription (SubscriptionType)
 import Hasura.SQL.AnyBackend (AnyBackend)
 import Hasura.Server.Types (RequestId)
 import Hasura.Tracing
@@ -100,8 +101,9 @@ class (BackendExecute b) => BackendTransport (b :: BackendType) where
   -- | How to know that the tables a subscription reads have changed, for the backends
   -- that support it.
   tableChangeSource ::
+    SubscriptionType ->
     SourceConfig b ->
     MultiplexedQuery b ->
     ResolvedConnectionTemplate b ->
     Maybe TableChangeSource
-  tableChangeSource _ _ _ = Nothing
+  tableChangeSource _ _ _ _ = Nothing

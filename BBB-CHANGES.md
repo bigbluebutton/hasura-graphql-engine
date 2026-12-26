@@ -71,8 +71,14 @@ nothing changes. The database reports the changes from triggers that
 
 - The engine finds the tables of each query by itself, through views, relationships and
   permissions, from the locks Postgres takes to plan it.
-- A query that depends on the current time or reads a table without the trigger keeps its
-  refetch interval, and so do all of them while the listener is not connected.
+- A change says which session variables it is for (in BigBlueButton, the meeting), and only the
+  subscribers with them are polled. The others stay out of the multiplexed query.
+- Changes never cause more work than the refetch interval would: each query has a budget that
+  allows some immediate polls and then slows down to the refetch interval.
+- A query keeps its refetch interval if it reads a table without the trigger, if time alone may
+  bring a new result, or while the listener is not connected or the last poll failed. For a
+  stream, a filter like `"expiresAt" >= now()` does not count: it can only remove rows, and a
+  stream never sends that a row is gone.
 - A new subscriber of an existing poller, or a stream that has just sent a batch of rows, does
   not wait for the interval.
 - Each source holds one connection of its pool to listen.
