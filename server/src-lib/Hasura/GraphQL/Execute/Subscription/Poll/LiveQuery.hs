@@ -103,6 +103,8 @@ pollLiveQuery ::
   ParameterizedQueryHash ->
   MultiplexedQuery b ->
   CohortMap 'LiveQuery ->
+  -- | the cohorts to poll, besides those with new subscribers
+  (CohortVariables -> Bool) ->
   SubscriptionPostPollHook ->
   PrometheusMetrics ->
   IO GranularPrometheusMetricsState ->
@@ -113,7 +115,7 @@ pollLiveQuery ::
   [ModelInfoPart] ->
   IO ModelInfoLogState ->
   IO ()
-pollLiveQuery pollerId pollerResponseState lqOpts (sourceName, sourceConfig) roleName parameterizedQueryHash query cohortMap postPollHook prometheusMetrics _granularPrometheusMetricsState operationNamesMap' resolvedConnectionTemplate modifier logger modelInfoList modelInfoLogStatus = do
+pollLiveQuery pollerId pollerResponseState lqOpts (sourceName, sourceConfig) roleName parameterizedQueryHash query cohortMap isCohortDue postPollHook prometheusMetrics _granularPrometheusMetricsState operationNamesMap' resolvedConnectionTemplate modifier logger modelInfoList modelInfoLogStatus = do
   operationNamesMap <- STM.atomically $ TMap.getMap operationNamesMap'
   resultBytes <- newIORef (0, 0)
   (totalTime, (snapshotTime, (batchesDetails, maybeErrors))) <- withElapsedTime $ do
@@ -121,7 +123,10 @@ pollLiveQuery pollerId pollerResponseState lqOpts (sourceName, sourceConfig) rol
     (snapshotTime, cohortBatches) <- withElapsedTime $ do
       -- get a snapshot of all the cohorts
       -- this need not be done in a transaction
-      cohorts <- STM.atomically $ TMap.toList cohortMap
+      cohorts <-
+        STM.atomically
+          $ TMap.toList cohortMap
+          >>= filterM (\(cohortKey, cohort) -> if isCohortDue cohortKey then pure True else not <$> TMap.null (C._cNewSubscribers cohort))
       cohortSnapshots <- mapM (STM.atomically . getCohortSnapshot) cohorts
       -- cohorts are broken down into batches specified by the batch size
       let cohortBatches = chunksOf (unrefine (unBatchSize batchSize)) cohortSnapshots

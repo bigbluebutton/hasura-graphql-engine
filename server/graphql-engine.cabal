@@ -979,6 +979,7 @@ library
                      , Hasura.GraphQL.Execute.Subscription.Poll.LiveQuery
                      , Hasura.GraphQL.Execute.Subscription.Poll.StreamingQuery
                      , Hasura.GraphQL.Execute.Subscription.State
+                     , Hasura.GraphQL.Execute.Subscription.TableNotify
                      , Hasura.GraphQL.Execute.Subscription.TMap
                      , Hasura.GraphQL.Execute.Subscription.Types
                      , Hasura.GraphQL.Execute.Mutation
@@ -1238,6 +1239,7 @@ test-suite graphql-engine-tests
     Hasura.EventingSpec
     Hasura.Generator.Common
     Hasura.GraphQL.Execute.Subscription.Poll.LiveQuerySpec
+    Hasura.GraphQL.Execute.Subscription.TableNotifySpec
     Hasura.GraphQL.Logging.QueryLogSpec
     Hasura.GraphQL.NamespaceSpec
     Hasura.GraphQL.Schema.BoolExp.AggregationPredicatesSpec

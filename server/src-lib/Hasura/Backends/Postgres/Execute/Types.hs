@@ -1,3 +1,5 @@
+-- Modified by the BigBlueButton project (https://github.com/bigbluebutton/hasura-graphql-engine): the execution context can listen for notifications. See BBB-CHANGES.md.
+
 -- | Postgres Execute Types
 --
 -- Execution context and source configuration for Postgres databases.
@@ -74,7 +76,9 @@ data PGExecCtx = PGExecCtx
     -- | Destroy connection pools
     _pecDestroyConnections :: IO (),
     -- | Resize pools based on number of server instances and return the summary
-    _pecResizePools :: ServerReplicas -> IO SourceResizePoolSummary
+    _pecResizePools :: ServerReplicas -> IO SourceResizePoolSummary,
+    -- | Listen on a channel, holding a connection of the pool; returns only on failure
+    _pecListen :: PG.PGChannel -> PG.NotifyHandler -> ExceptT QErr IO ()
   }
 
 -- | Holds the information required to exceute a PG transaction
@@ -129,7 +133,8 @@ mkPGExecCtx defaultIsoLevel pool resizeStrategy =
         (PGExecCtxInfo NoTxReadWrite _) -> PG.runTx' pool
         -- \| Run a transaction
         (PGExecCtxInfo (Tx txAccess (Just isolationLevel)) _) -> PG.runTx pool (isolationLevel, Just txAccess)
-        (PGExecCtxInfo (Tx txAccess Nothing) _) -> PG.runTx pool (defaultIsoLevel, Just txAccess)
+        (PGExecCtxInfo (Tx txAccess Nothing) _) -> PG.runTx pool (defaultIsoLevel, Just txAccess),
+      _pecListen = PG.listen pool
     }
   where
     resizePostgresPool' maxConnections serverReplicas = do

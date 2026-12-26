@@ -180,7 +180,7 @@ rowCount = 2000000
 -- cohort and operation names; returns one poll of it.
 newPoller :: PGSourceConfig -> Int -> Int -> Int -> (Int -> Int) -> IO (IO ())
 newPoller srcConfig cohorts subscribersPerCohort names cursorOf = do
-  subscriptionState <- initSubscriptionsState (const (pure ()))
+  subscriptionState <- initSubscriptionsState Nothing (const (pure ()))
   serverMetrics <- newStore >>= createServerMetrics
   metrics <- makeDummyPrometheusMetrics
   wsId <- WS.mkUnsafeWSId <$> UUID.nextRandom
@@ -234,6 +234,7 @@ newPoller srcConfig cohorts subscribersPerCohort names cursorOf = do
       (mkUnsafeParameterizedQueryHash "bench")
       (MultiplexedQuery streamingQuery)
       (_pCohorts poller)
+      (const True)
       [G.name|bench_numbers|]
       (const (pure ()))
       Nothing

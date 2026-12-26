@@ -108,8 +108,10 @@ import Hasura.GraphQL.Execute
   )
 import Hasura.GraphQL.Execute.Action
 import Hasura.GraphQL.Execute.Action.Subscription
+import Hasura.GraphQL.Execute.Subscription.Options qualified as ES
 import Hasura.GraphQL.Execute.Subscription.Poll qualified as ES
 import Hasura.GraphQL.Execute.Subscription.State qualified as ES
+import Hasura.GraphQL.Execute.Subscription.TableNotify qualified as ES
 import Hasura.GraphQL.Logging (MonadExecutionLog (..), MonadQueryLog (..))
 import Hasura.GraphQL.Logging.QueryLog (maskQueryLog)
 import Hasura.GraphQL.Transport.HTTP
@@ -487,7 +489,7 @@ initialiseAppEnv BasicConnectionInfo {..} serveOptions@ServeOptions {..} liveQue
   latch <- liftIO newShutdownLatch
 
   -- Generate subscription state.
-  subscriptionsState <- liftIO $ initSubscriptionsState logger liveQueryHook
+  subscriptionsState <- liftIO $ initSubscriptionsState logger soTableNotifyMinInterval soTableNotifyBackupInterval liveQueryHook
 
   -- Generate event's trigger shared state
   lockedEventsCtx <- liftIO $ initLockedEventsCtx
@@ -688,9 +690,14 @@ buildFirstSchemaCache
 
 initSubscriptionsState ::
   Logger Hasura ->
+  Maybe ES.RefetchInterval ->
+  ES.RefetchInterval ->
   Maybe ES.SubscriptionPostPollHook ->
   IO ES.SubscriptionsState
-initSubscriptionsState logger liveQueryHook = ES.initSubscriptionsState postPollHook
+initSubscriptionsState logger tableNotifyMinInterval tableNotifyBackupInterval liveQueryHook = do
+  let toSeconds = unrefine . ES.unRefetchInterval
+  tableNotify <- for tableNotifyMinInterval \minInterval -> ES.newTableNotify (toSeconds minInterval) (toSeconds tableNotifyBackupInterval)
+  ES.initSubscriptionsState tableNotify postPollHook
   where
     postPollHook = fromMaybe (ES.defaultSubscriptionPostPollHook logger) liveQueryHook
 

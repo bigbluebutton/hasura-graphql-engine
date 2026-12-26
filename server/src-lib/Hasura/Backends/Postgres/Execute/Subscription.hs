@@ -1,3 +1,5 @@
+-- Modified by the BigBlueButton project (https://github.com/bigbluebutton/hasura-graphql-engine): finds what a subscription reads. See BBB-CHANGES.md.
+{-# LANGUAGE QuasiQuotes #-}
 {-# LANGUAGE TemplateHaskell #-}
 
 -- | Postgres Execute subscription
@@ -16,6 +18,8 @@ module Hasura.Backends.Postgres.Execute.Subscription
     resolveMultiplexedValue,
     validateVariablesTx,
     executeMultiplexedQuery,
+    multiplexedQueryReads,
+    timeMatters,
     executeStreamingMultiplexedQuery,
     executeQuery,
     SubscriptionType (..),
@@ -29,6 +33,7 @@ import Data.HashMap.Strict qualified as HashMap
 import Data.HashMap.Strict.InsOrd qualified as InsOrdHashMap
 import Data.HashSet qualified as Set
 import Data.Semigroup.Generic
+import Data.Text qualified as T
 import Data.Text.Extended
 import Database.PG.Query qualified as PG
 import Hasura.Authentication.Session (SessionVariable, SessionVariables, fromSessionVariable, getSessionVariableValue, getSessionVariablesSet)
@@ -526,6 +531,62 @@ executeMultiplexedQuery ::
   m [(CohortId, B.ByteString)]
 executeMultiplexedQuery (MultiplexedQuery query) cohorts =
   executeQuery query cohorts
+
+-- | The tables (@schema.name@) a multiplexed query reads, through any view, relationship
+-- or permission, and whether there is something new to send only when they are reported as
+-- changed: they all have the trigger and the current time alone does not matter.
+--
+-- Postgres locks every relation of a query to plan it and holds the locks until the
+-- transaction ends, so the tables are the ones locked after planning it. The plan also
+-- tells if the time matters, without the view columns the query does not use. What
+-- happens inside a function is not seen.
+multiplexedQueryReads :: (MonadTx m) => SubscriptionType -> MultiplexedQuery -> m ([Text], Bool)
+multiplexedQueryReads subscriptionType (MultiplexedQuery query) = do
+  planLines :: [Identity Text] <- executeQuery (PG.fromText $ "EXPLAIN (VERBOSE, COSTS OFF) " <> PG.getQueryText query) []
+  tables :: [(Text, Bool)] <-
+    liftTx
+      $ PG.withQE
+        defaultTxErrorHandler
+        [PG.sql|
+          SELECT DISTINCT n.nspname || '.' || c.relname, EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_trigger t
+            JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+            WHERE t.tgrelid = c.oid
+              AND t.tgenabled <> 'D'
+              AND p.proname = 'hasura_table_changed_trigger_func'
+          )
+          FROM pg_catalog.pg_locks l
+          JOIN pg_catalog.pg_class c ON c.oid = l.relation
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+          WHERE l.locktype = 'relation'
+            AND l.pid = pg_catalog.pg_backend_pid()
+            AND c.relkind IN ('r', 'p', 'm', 'f')
+            AND NOT c.relispartition
+            AND n.nspname <> 'pg_catalog'
+        |]
+        ()
+        True
+  pure (map fst tables, all snd tables && not (timeMatters subscriptionType $ map runIdentity planLines))
+
+-- | Whether the result of a query with this plan may bring something new as time passes.
+--
+-- A stream only sends rows, never that they are gone. So time does not matter to it when it can
+-- only remove rows, as with the filter @"expiresAt" >= now()@. The same comparison may add rows
+-- under a negated subquery or a condition, or if it is a value instead of a filter.
+timeMatters :: SubscriptionType -> [Text] -> Bool
+timeMatters subscriptionType planLines =
+  any usesTime planLines && case subscriptionType of
+    LiveQuery -> True
+    Streaming -> any (usesTime . withoutExpirations) planLines || any mayAddRows planLines
+  where
+    usesTime = containsAny ["now()", "_timestamp()", "timeofday()", "CURRENT_TIME", "CURRENT_DATE", "LOCALTIME"]
+    mayAddRows = containsAny ["Anti Join", "NOT (", "CASE "]
+    containsAny texts line = any (`T.isInfixOf` line) texts
+    withoutExpirations line
+      | containsAny ["Filter: ", "Cond: "] line = foldr (`T.replace` "") line expirations
+      | otherwise = line
+    expirations = [operator <> time | operator <- [" > ", " >= "], time <- ["now())", "CURRENT_TIMESTAMP)"]]
 
 executeStreamingMultiplexedQuery ::
   (MonadTx m) =>

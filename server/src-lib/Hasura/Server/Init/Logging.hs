@@ -127,6 +127,8 @@ serveOptsToLog so =
           "websocket_queue_size" .= Config.soWebSocketQueueSize so,
           "metrics_operation_name_limit" .= Config.soMetricsOperationNameLimit so,
           "metrics_operation_names_file" .= Config.soMetricsOperationNamesFile so,
+          "subscriptions_table_notify_min_interval" .= Config.soTableNotifyMinInterval so,
+          "subscriptions_table_notify_backup_interval" .= Config.soTableNotifyBackupInterval so,
           "enable_metadata_query_logging" .= Config.soEnableMetadataQueryLogging so,
           "http_log_query_only_on_error" .= Config.soHttpLogQueryOnlyOnError so
         ]

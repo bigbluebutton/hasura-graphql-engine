@@ -124,7 +124,9 @@ emptyServeOptionsRaw =
       rsoRemoteSchemaHealingInterval = Nothing,
       rsoMetricsSecret = Nothing,
       rsoMetricsOperationNameLimit = Nothing,
-      rsoMetricsOperationNamesFile = Nothing
+      rsoMetricsOperationNamesFile = Nothing,
+      rsoTableNotifyMinInterval = Nothing,
+      rsoTableNotifyBackupInterval = Nothing
     }
 
 mkServeOptionsSpec :: Hspec.Spec
