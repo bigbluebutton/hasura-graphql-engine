@@ -489,7 +489,7 @@ initialiseAppEnv BasicConnectionInfo {..} serveOptions@ServeOptions {..} liveQue
   latch <- liftIO newShutdownLatch
 
   -- Generate subscription state.
-  subscriptionsState <- liftIO $ initSubscriptionsState logger soLiveQueryTableNotifyMinInterval liveQueryHook
+  subscriptionsState <- liftIO $ initSubscriptionsState logger soTableNotifyMinInterval soTableNotifyBackupInterval liveQueryHook
 
   -- Generate event's trigger shared state
   lockedEventsCtx <- liftIO $ initLockedEventsCtx
@@ -691,10 +691,12 @@ buildFirstSchemaCache
 initSubscriptionsState ::
   Logger Hasura ->
   Maybe ES.RefetchInterval ->
+  ES.RefetchInterval ->
   Maybe ES.SubscriptionPostPollHook ->
   IO ES.SubscriptionsState
-initSubscriptionsState logger tableNotifyMinInterval liveQueryHook = do
-  tableNotify <- for tableNotifyMinInterval $ ES.newTableNotify . unrefine . ES.unRefetchInterval
+initSubscriptionsState logger tableNotifyMinInterval tableNotifyBackupInterval liveQueryHook = do
+  let toSeconds = unrefine . ES.unRefetchInterval
+  tableNotify <- for tableNotifyMinInterval \minInterval -> ES.newTableNotify (toSeconds minInterval) (toSeconds tableNotifyBackupInterval)
   ES.initSubscriptionsState tableNotify postPollHook
   where
     postPollHook = fromMaybe (ES.defaultSubscriptionPostPollHook logger) liveQueryHook

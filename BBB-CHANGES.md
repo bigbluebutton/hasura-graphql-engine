@@ -60,22 +60,22 @@ The fork and every modification listed here are distributed under the same
   release `v2.50.7-bbb.5`. See `scripts/bbb-licenses/README.md`.
 - `BBB-CHANGES.md` (this file) and a fork notice at the top of `README.md`.
 
-## Early polls of live queries on table changes (prototype)
+## Subscriptions driven by table changes (experimental, optional)
 
-With `HASURA_GRAPHQL_LIVE_QUERIES_TABLE_NOTIFY_MIN_INTERVAL` (milliseconds) set, a live query is
-polled as soon as a table it reads changes, instead of only every refetch interval, with at
-least that time between two polls. Unset (the default), nothing changes.
+With `HASURA_GRAPHQL_SUBSCRIPTIONS_TABLE_NOTIFY_MIN_INTERVAL` (milliseconds) set, a live query or
+streaming subscription is polled as soon as a table it reads changes, with at least that time
+between two polls, and otherwise only every
+`HASURA_GRAPHQL_SUBSCRIPTIONS_TABLE_NOTIFY_BACKUP_INTERVAL` (default 10000). Unset (the default),
+nothing changes. The database reports the changes from triggers that
+`scripts/table-notify/install-triggers.sql` creates; see `scripts/table-notify/README.md`.
 
-- The database reports the changes with `NOTIFY hasura_table_changed, '<schema>.<table>'`.
-  BigBlueButton does it with triggers created in its `bbb_schema.sql`.
 - The engine finds the tables of each query by itself, through views, relationships and
-  permissions, from the locks Postgres takes to run it. Tables read only inside a function
-  are not found.
-- The refetch interval still applies, so a lost notification delays a result by one interval
-  at most, and queries that depend on the current time keep working.
-- With the option set, a new subscriber of an existing poller does not wait for the interval.
-- Each source holds one connection of its pool to listen. Streaming subscriptions are not
-  covered.
+  permissions, from the locks Postgres takes to plan it.
+- A query that depends on the current time or reads a table without the trigger keeps its
+  refetch interval, and so do all of them while the listener is not connected.
+- A new subscriber of an existing poller, or a stream that has just sent a batch of rows, does
+  not wait for the interval.
+- Each source holds one connection of its pool to listen.
 
 The implementation is `Hasura.GraphQL.Execute.Subscription.TableNotify`.
 

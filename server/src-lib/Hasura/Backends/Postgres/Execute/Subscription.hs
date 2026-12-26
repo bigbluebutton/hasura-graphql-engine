@@ -1,4 +1,4 @@
--- Modified by the BigBlueButton project (https://github.com/bigbluebutton/hasura-graphql-engine): finds the tables a live query reads. See BBB-CHANGES.md.
+-- Modified by the BigBlueButton project (https://github.com/bigbluebutton/hasura-graphql-engine): finds what a subscription reads. See BBB-CHANGES.md.
 {-# LANGUAGE QuasiQuotes #-}
 {-# LANGUAGE TemplateHaskell #-}
 
@@ -18,7 +18,7 @@ module Hasura.Backends.Postgres.Execute.Subscription
     resolveMultiplexedValue,
     validateVariablesTx,
     executeMultiplexedQuery,
-    multiplexedQueryTables,
+    multiplexedQueryReads,
     executeStreamingMultiplexedQuery,
     executeQuery,
     SubscriptionType (..),
@@ -32,6 +32,7 @@ import Data.HashMap.Strict qualified as HashMap
 import Data.HashMap.Strict.InsOrd qualified as InsOrdHashMap
 import Data.HashSet qualified as Set
 import Data.Semigroup.Generic
+import Data.Text qualified as T
 import Data.Text.Extended
 import Database.PG.Query qualified as PG
 import Hasura.Authentication.Session (SessionVariable, SessionVariables, fromSessionVariable, getSessionVariableValue, getSessionVariablesSet)
@@ -531,28 +532,44 @@ executeMultiplexedQuery (MultiplexedQuery query) cohorts =
   executeQuery query cohorts
 
 -- | The tables (@schema.name@) a multiplexed query reads, through any view, relationship
--- or permission. Postgres locks every relation of a query until the transaction ends, so
--- they are the ones locked after running it. It runs for no cohorts, which costs little
--- more than planning it. Tables read only inside a function are not found.
-multiplexedQueryTables :: (MonadTx m) => MultiplexedQuery -> m [Text]
-multiplexedQueryTables query = do
-  _ <- executeMultiplexedQuery query []
-  liftTx
-    $ map runIdentity
-    <$> PG.withQE
-      defaultTxErrorHandler
-      [PG.sql|
-        SELECT DISTINCT n.nspname || '.' || c.relname
-        FROM pg_catalog.pg_locks l
-        JOIN pg_catalog.pg_class c ON c.oid = l.relation
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE l.locktype = 'relation'
-          AND l.pid = pg_catalog.pg_backend_pid()
-          AND c.relkind IN ('r', 'p')
-          AND n.nspname <> 'pg_catalog'
-      |]
-      ()
-      True
+-- or permission, and whether its result changes only when they are reported as changed:
+-- they all have the trigger and the query does not depend on the current time.
+--
+-- Postgres locks every relation of a query to plan it and holds the locks until the
+-- transaction ends, so the tables are the ones locked after planning it. The plan also
+-- tells if the time matters, without the view columns the query does not use. What
+-- happens inside a function is not seen.
+multiplexedQueryReads :: (MonadTx m) => MultiplexedQuery -> m ([Text], Bool)
+multiplexedQueryReads (MultiplexedQuery query) = do
+  planLines :: [Identity Text] <- executeQuery (PG.fromText $ "EXPLAIN (VERBOSE, COSTS OFF) " <> PG.getQueryText query) []
+  tables :: [(Text, Bool)] <-
+    liftTx
+      $ PG.withQE
+        defaultTxErrorHandler
+        [PG.sql|
+          SELECT DISTINCT n.nspname || '.' || c.relname, EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_trigger t
+            JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+            WHERE t.tgrelid = c.oid
+              AND t.tgenabled <> 'D'
+              AND p.proname = 'hasura_table_changed_trigger_func'
+          )
+          FROM pg_catalog.pg_locks l
+          JOIN pg_catalog.pg_class c ON c.oid = l.relation
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+          WHERE l.locktype = 'relation'
+            AND l.pid = pg_catalog.pg_backend_pid()
+            AND c.relkind IN ('r', 'p', 'm', 'f')
+            AND NOT c.relispartition
+            AND n.nspname <> 'pg_catalog'
+        |]
+        ()
+        True
+  let dependsOnTime = or [word `T.isInfixOf` line | Identity line <- planLines, word <- timeWords]
+  pure (map fst tables, all snd tables && not dependsOnTime)
+  where
+    timeWords = ["now()", "_timestamp()", "timeofday()", "CURRENT_TIME", "CURRENT_DATE", "LOCALTIME"]
 
 executeStreamingMultiplexedQuery ::
   (MonadTx m) =>

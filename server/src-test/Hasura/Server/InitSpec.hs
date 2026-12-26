@@ -125,7 +125,8 @@ emptyServeOptionsRaw =
       rsoMetricsSecret = Nothing,
       rsoMetricsOperationNameLimit = Nothing,
       rsoMetricsOperationNamesFile = Nothing,
-      rsoLiveQueryTableNotifyMinInterval = Nothing
+      rsoTableNotifyMinInterval = Nothing,
+      rsoTableNotifyBackupInterval = Nothing
     }
 
 mkServeOptionsSpec :: Hspec.Spec

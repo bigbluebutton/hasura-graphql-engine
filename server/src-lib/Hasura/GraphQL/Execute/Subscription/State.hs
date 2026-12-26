@@ -30,7 +30,7 @@ module Hasura.GraphQL.Execute.Subscription.State
   )
 where
 
-import Control.Concurrent.Extended (forkImmortal, sleep)
+import Control.Concurrent.Extended (forkImmortal)
 import Control.Concurrent.STM qualified as STM
 import Control.Exception (mask_)
 import Control.Immortal qualified as Immortal
@@ -92,7 +92,7 @@ data SubscriptionsState = SubscriptionsState
     -- | A hook function which is run after each fetch cycle
     _ssPostPollHook :: SubscriptionPostPollHook,
     _ssAsyncActions :: AsyncActionSubscriptionState,
-    -- | Early polls of live queries on table changes, when enabled
+    -- | Polls on table changes, when enabled
     _ssTableNotify :: Maybe TableNotify
   }
 
@@ -401,9 +401,19 @@ addStreamSubscriptionQuery
     for_ handlerM $ \handler -> do
       registerPollerByOperation prometheusMetrics (unPollerId pollerId)
       previousPollStart <- newIORef Nothing
+      cursorAdvanced <- STM.newTVarIO False
+      let getCohortKeys = STM.atomically $ HashMap.keysSet <$> TMap.getMap (_pCohorts handler)
       threadRef <- forkImmortal ("pollStreamingQuery." <> show (unPollerId pollerId)) logger
-        $ forever
+        $ withTableNotify
+          logger
+          tableNotify
+          source
+          (unPollerId pollerId)
+          (tableChangeSource @b sourceConfig query resolvedConnectionTemplate)
+          ((||) <$> STM.readTVar cursorAdvanced <*> hasNewSubscribers handler)
+        $ \waitForNextPoll -> forever
         $ do
+          previousCohortKeys <- getCohortKeys
           observePollStart prometheusMetrics streamingSubscriptionLabel previousPollStart
           (_, streamQOpts) <- getSubscriptionOptions
           let SubscriptionsOptions _ refetchInterval = streamQOpts
@@ -427,7 +437,12 @@ addStreamSubscriptionQuery
             logger
             modelInfo
             modelInfoLogStatus
-          sleep $ unrefine $ unRefetchInterval refetchInterval
+          -- The cohort keys have the cursors. After a batch of rows there may be more, which were
+          -- already reported as changes.
+          when (isJust tableNotify) $ do
+            cohortKeys <- getCohortKeys
+            STM.atomically $ STM.writeTVar cursorAdvanced $ cohortKeys /= previousCohortKeys
+          waitForNextPoll $ unrefine $ unRefetchInterval refetchInterval
       let !pState = PollerIOState threadRef pollerId
       $assertNFHere pState -- so we don't write thunks to mutable vars
       STM.atomically $ STM.putTMVar (_pIOState handler) pState
@@ -444,7 +459,7 @@ addStreamSubscriptionQuery
 
     pure $ SubscriberDetails handlerId cohortKey subscriberId
     where
-      SubscriptionsState _ streamQueryMap postPollHook _ _ = subscriptionState
+      SubscriptionsState _ streamQueryMap postPollHook _ tableNotify = subscriptionState
       SubscriptionQueryPlan (ParameterizedSubscriptionQueryPlan role query) sourceConfig cohortId resolvedConnectionTemplate cohortKey _ = plan
 
       handlerId = BackendPollerKey $ AB.mkAnyBackend @b $ PollerKey source role (toTxt query) resolvedConnectionTemplate parameterizedQueryHash

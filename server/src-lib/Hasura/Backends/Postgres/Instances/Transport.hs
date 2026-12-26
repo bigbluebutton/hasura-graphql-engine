@@ -37,7 +37,7 @@ import Hasura.CredentialCache
 import Hasura.EncJSON
 import Hasura.GraphQL.Execute.Backend
 import Hasura.GraphQL.Execute.Subscription.Plan
-import Hasura.GraphQL.Execute.Subscription.TableNotify (TableChange (..), TableChangeSource (..))
+import Hasura.GraphQL.Execute.Subscription.TableNotify (QueryReads (..), TableChange (..), TableChangeSource (..))
 import Hasura.GraphQL.Logging
 import Hasura.GraphQL.Namespace
   ( RootFieldAlias,
@@ -167,12 +167,12 @@ pgTableChangeSource ::
 pgTableChangeSource sourceConfig query resolvedConnectionTemplate =
   Just
     TableChangeSource
-      { tcsTables =
+      { tcsReads =
           runExceptT
             -- a real transaction, unlike 'runQueryTx': the tables are read from its locks
             $ _pecRunTx (_pscExecCtx sourceConfig) (PGExecCtxInfo (Tx PG.ReadOnly Nothing) (GraphQLQuery resolvedConnectionTemplate))
-            $ HashSet.fromList
-            <$> PGL.multiplexedQueryTables query,
+            $ (\(tables, allReported) -> QueryReads (HashSet.fromList tables) allReported)
+            <$> PGL.multiplexedQueryReads query,
         tcsListen = \onChange ->
           runExceptT $ _pecListen (_pscExecCtx sourceConfig) "hasura_table_changed" \case
             PG.PNEOnStart -> onChange AnyTableChanged

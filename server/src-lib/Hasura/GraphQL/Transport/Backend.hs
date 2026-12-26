@@ -97,7 +97,7 @@ class (BackendExecute b) => BackendTransport (b :: BackendType) where
     DBStepInfo b ->
     m EncJSON
 
-  -- | How to know that the tables a live query reads have changed, for the backends
+  -- | How to know that the tables a subscription reads have changed, for the backends
   -- that support it.
   tableChangeSource ::
     SourceConfig b ->

@@ -92,7 +92,8 @@ module Hasura.Server.Init.Arg.Command.Serve
     metricsSecretOption,
     metricsOperationNameLimitOption,
     metricsOperationNamesFileOption,
-    liveQueryTableNotifyMinIntervalOption,
+    tableNotifyMinIntervalOption,
+    tableNotifyBackupIntervalOption,
 
     -- * Pretty Printer
     serveCmdFooter,
@@ -209,7 +210,8 @@ serveCommandParser =
     <*> parseMetricsSecret
     <*> parseMetricsOperationNameLimit
     <*> parseMetricsOperationNamesFile
-    <*> parseLiveQueryTableNotifyMinInterval
+    <*> parseTableNotifyMinInterval
+    <*> parseTableNotifyBackupInterval
 
 --------------------------------------------------------------------------------
 -- Serve Options
@@ -1784,7 +1786,8 @@ serveCmdFooter =
         Config.optionPP metricsSecretOption,
         Config.optionPP metricsOperationNameLimitOption,
         Config.optionPP metricsOperationNamesFileOption,
-        Config.optionPP liveQueryTableNotifyMinIntervalOption
+        Config.optionPP tableNotifyMinIntervalOption,
+        Config.optionPP tableNotifyBackupIntervalOption
       ]
     eventEnvs = [Config.optionPP graphqlEventsHttpPoolSizeOption, Config.optionPP graphqlEventsFetchIntervalOption]
 
@@ -1824,22 +1827,40 @@ metricsOperationNameLimitOption =
       Config._helpMessage = "Max number of distinct operation names that become values of the operation_name label of the metrics; any other name is labeled (other). Read at start (default: 500; minimum: 1). bbb-graphql-middleware has the same cap, prometheus_operation_name_limit: if you change this, you probably also want to change it, so that the counts by name stay comparable. The option has no maximum: the memory held until a restart and the time and size of a scrape grow in proportion to the names admitted (with 10,000 names a scrape took about 2 s on a release build, against the default Prometheus scrape timeout of 10 s)"
     }
 
-parseLiveQueryTableNotifyMinInterval :: Opt.Parser (Maybe Subscription.Options.RefetchInterval)
-parseLiveQueryTableNotifyMinInterval =
+parseTableNotifyMinInterval :: Opt.Parser (Maybe Subscription.Options.RefetchInterval)
+parseTableNotifyMinInterval =
   Opt.optional
     $ Opt.option
       (Opt.eitherReader Env.fromEnv)
-      ( Opt.long "live-queries-table-notify-min-interval"
-          <> Opt.metavar (Config._envVar liveQueryTableNotifyMinIntervalOption)
-          <> Opt.help (Config._helpMessage liveQueryTableNotifyMinIntervalOption)
+      ( Opt.long "subscriptions-table-notify-min-interval"
+          <> Opt.metavar (Config._envVar tableNotifyMinIntervalOption)
+          <> Opt.help (Config._helpMessage tableNotifyMinIntervalOption)
       )
 
-liveQueryTableNotifyMinIntervalOption :: Config.Option ()
-liveQueryTableNotifyMinIntervalOption =
+tableNotifyMinIntervalOption :: Config.Option ()
+tableNotifyMinIntervalOption =
   Config.Option
     { Config._default = (),
-      Config._envVar = "HASURA_GRAPHQL_LIVE_QUERIES_TABLE_NOTIFY_MIN_INTERVAL",
-      Config._helpMessage = "Poll a live query as soon as a table it reads changes, instead of only every refetch interval, waiting at least this long (in milliseconds) between two polls. The database reports the changes with NOTIFY hasura_table_changed, '<schema>.<table>'. Unset, live queries only poll by interval"
+      Config._envVar = "HASURA_GRAPHQL_SUBSCRIPTIONS_TABLE_NOTIFY_MIN_INTERVAL",
+      Config._helpMessage = "Poll a subscription as soon as a table it reads changes, waiting at least this long (in milliseconds) between two polls. The database reports the changes with NOTIFY hasura_table_changed, '<schema>.<table>', from triggers (scripts/table-notify). Unset, subscriptions only poll by interval"
+    }
+
+parseTableNotifyBackupInterval :: Opt.Parser (Maybe Subscription.Options.RefetchInterval)
+parseTableNotifyBackupInterval =
+  Opt.optional
+    $ Opt.option
+      (Opt.eitherReader Env.fromEnv)
+      ( Opt.long "subscriptions-table-notify-backup-interval"
+          <> Opt.metavar (Config._envVar tableNotifyBackupIntervalOption)
+          <> Opt.help (Config._helpMessage tableNotifyBackupIntervalOption)
+      )
+
+tableNotifyBackupIntervalOption :: Config.Option Subscription.Options.RefetchInterval
+tableNotifyBackupIntervalOption =
+  Config.Option
+    { Config._default = Subscription.Options.RefetchInterval $$(refineTH 10),
+      Config._envVar = "HASURA_GRAPHQL_SUBSCRIPTIONS_TABLE_NOTIFY_BACKUP_INTERVAL",
+      Config._helpMessage = "With HASURA_GRAPHQL_SUBSCRIPTIONS_TABLE_NOTIFY_MIN_INTERVAL set, the interval (in milliseconds) that replaces the refetch interval of the subscriptions whose changes are all reported by the database (default: 10000). Subscriptions that depend on the current time or read a table without the triggers keep their refetch interval"
     }
 
 parseMetricsOperationNamesFile :: Opt.Parser (Maybe Text)
